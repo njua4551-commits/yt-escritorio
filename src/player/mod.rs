@@ -197,7 +197,6 @@ impl Player {
         self.pos = start;
         self.speed(s.speed)?;
         self.style(s)?;
-        self.mpv().set_property("pause", false)?;
         self.cmd(&[
             "loadfile",
             url,
@@ -232,7 +231,8 @@ impl Player {
     pub fn toggle(&self) -> Result<()> {
         self.cmd(&["cycle", "pause"])
     }
-    pub fn set_paused(&self, paused: bool) -> Result<()> {
+    pub fn set_resume(&mut self, volume: f64, paused: bool) -> Result<()> {
+        self.volume(volume)?;
         self.mpv().set_property("pause", paused)?;
         Ok(())
     }

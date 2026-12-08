@@ -16,6 +16,7 @@ pub struct Player {
     pub volume: f64,
     pub ready: bool,
     pub ended: bool,
+    pub stopped: bool,
     pub error: Option<String>,
     pub forbidden: bool,
     serial: u64,
@@ -31,6 +32,7 @@ struct State {
     paused: bool,
     ready: bool,
     ended: bool,
+    stopped: bool,
     error: String,
     volume: f64,
 }
@@ -49,6 +51,7 @@ impl Player {
             volume: 100.,
             ready: false,
             ended: false,
+            stopped: false,
             error: None,
             forbidden: false,
             serial: 0,
@@ -86,6 +89,8 @@ impl Player {
         data["serial"] = self.serial.into();
         data["card"] = serde_json::to_value(card)?;
         data["start"] = start.into();
+        data["volume"] = self.volume.into();
+        data["paused"] = self.paused.into();
         data["music"] = s.music.into();
         data["speed"] = s.speed.into();
         data["history"] = (!s.pause_history).into();
@@ -93,6 +98,7 @@ impl Player {
         data["color"] = s.sub_color.clone().into();
         self.ready = false;
         self.ended = false;
+        self.stopped = false;
         self.ended_reported = false;
         self.error = None;
         self.forbidden = false;
@@ -120,8 +126,9 @@ impl Player {
         call("toggle", "")?;
         Ok(())
     }
-    pub fn set_paused(&self, p: bool) -> Result<()> {
-        call("pause", if p { "true" } else { "false" })?;
+    pub fn set_resume(&mut self, volume: f64, paused: bool) -> Result<()> {
+        self.volume = volume;
+        self.paused = paused;
         Ok(())
     }
     pub fn volume(&mut self, v: f64) -> Result<()> {
@@ -161,6 +168,7 @@ impl Player {
                     self.pos = s.pos;
                 }
                 self.ended = s.ended && !self.ended_reported;
+                self.stopped = s.stopped;
                 self.ended_reported |= s.ended;
                 if !s.error.is_empty() {
                     self.forbidden = s.error.contains("403");
@@ -174,6 +182,8 @@ impl Player {
 }
 impl Drop for Player {
     fn drop(&mut self) {
-        let _ = call("stop", &self.serial.to_string());
+        if self.serial != 0 && !self.stopped {
+            let _ = call("stop", &self.serial.to_string());
+        }
     }
 }

@@ -25,6 +25,7 @@ public final class PlaybackService extends Service {
     private MediaSession session;
     private JSONObject source;
     private long serial,lastWrite;
+    private int latestStart;
     private int lastState=-1;
     private boolean lastPlaying;
     private String error="";
@@ -70,6 +71,7 @@ public final class PlaybackService extends Service {
             .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0,1)).build();
     }
     @Override public int onStartCommand(Intent i,int flags,int startId){
+        latestStart=startId;
         if(i==null||i.getAction()==null)return START_NOT_STICKY;
         String op=i.getAction(),arg=i.getStringExtra("arg");
         if(arg==null)arg="";
@@ -78,12 +80,11 @@ public final class PlaybackService extends Service {
                 startForeground(ID,notification());
                 load(new JSONObject(arg));return START_NOT_STICKY;
             }
-            if(player==null){stopSelf();return START_NOT_STICKY;}
+            if(player==null){stopSelf(startId);return START_NOT_STICKY;}
             switch(op){
                 case "quit":finishPlayback();break;
                 case "stop":if(Long.parseLong(arg)==serial)finishPlayback();break;
                 case "toggle":if(player.getPlayWhenReady())player.pause();else{if(player.getPlaybackState()==Player.STATE_ENDED)player.seekTo(0);player.play();}break;
-                case "pause":player.setPlayWhenReady(!Boolean.parseBoolean(arg));break;
                 case "volume":player.setVolume(Float.parseFloat(arg)/100f);break;
                 case "seek":player.seekTo(Math.max(0,Math.round(Double.parseDouble(arg)*1000)));break;
                 case "speed":player.setPlaybackSpeed(Float.parseFloat(arg));break;
@@ -107,6 +108,7 @@ public final class PlaybackService extends Service {
         player.setHandleAudioBecomingNoisy(true);player.setWakeMode(C.WAKE_MODE_LOCAL);
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,music).build());
         player.setPlaybackSpeed((float)data.optDouble("speed",1));
+        player.setVolume((float)data.optDouble("volume",100)/100f);
         player.addListener(new Player.Listener(){
             @Override public void onEvents(Player p,Player.Events events){
                 publish();
@@ -122,7 +124,7 @@ public final class PlaybackService extends Service {
         });
         session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title())
             .putString(MediaMetadata.METADATA_KEY_ARTIST,data.getJSONObject("card").optString("channel")).build());
-        prepare(Math.round(data.optDouble("start",0)*1000),true);
+        prepare(Math.round(data.optDouble("start",0)*1000),!data.optBoolean("paused"));
         MainActivity a=MainActivity.current.get();if(a!=null){a.attached(this);a.style(data);}
         handler.removeCallbacks(pulse);handler.post(pulse);
     }
@@ -194,12 +196,17 @@ public final class PlaybackService extends Service {
     }
     private void finishPlayback(){
         releasePlayer();MainActivity a=MainActivity.current.get();if(a!=null)a.detached();
-        snapshot="{\"serial\":"+serial+",\"ended\":true}";stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
+        snapshot="{\"serial\":"+serial+",\"stopped\":true}";
+        stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(latestStart);
     }
     @Override public void onTaskRemoved(Intent root){if(player==null||!player.getPlayWhenReady())finishPlayback();super.onTaskRemoved(root);}
     @Override public void onDestroy(){
-        releasePlayer();session.release();dbWriter.shutdown();if(active==this)active=null;
-        MainActivity a=MainActivity.current.get();if(a!=null)a.detached();super.onDestroy();
+        releasePlayer();session.release();dbWriter.shutdown();
+        if(active==this){
+            active=null;
+            MainActivity a=MainActivity.current.get();if(a!=null)a.detached();
+        }
+        super.onDestroy();
     }
     @Override public IBinder onBind(Intent i){return null;}
 }

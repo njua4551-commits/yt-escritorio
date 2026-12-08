@@ -23,7 +23,7 @@ An unofficial native YouTube client for desktop and Android. Search for videos o
 - **Find and watch:** type a title or paste a YouTube link. If YouTube offers no recommendations, Home labels the public search selection it uses instead. Continue Watching and your position are stored locally.
 - **Music:** tap **Música** below the player to keep the same position and switch to audio only. When the source offers separate tracks, only audio is fetched. For a combined track, the video decoder stays off. On Android the media notification and lock screen provide playback controls. In video mode, going Home switches to picture-in-picture on supported devices.
 - **Downloads:** choose a resolution, audio format or time range. Pause, resume or retry from the queue. Completed downloads and local files play without resolving a YouTube URL. Android opens existing files through its system picker.
-- **Account:** on desktop, choose which browser session to import. Android uses a user-selected Netscape cookie file because it cannot access another app's browser profile. Account actions require a valid session. Optional YouTube Data API v3 OAuth uses your own Google client credentials. Consent opens in the system browser.
+- **Account:** on Android, open **Menu → [Cuenta de YouTube](docs/screenshots/android-sign-in.png) → Importar archivo de sesión** and select a Netscape-format cookie file. Only YouTube cookies are kept in the app’s private storage. On desktop, **Sign in** lets you choose Firefox, Chrome, Brave or Edge. Alternatively, **Conectar con Google OAuth** uses your own desktop client with YouTube Data API v3 enabled and opens consent in the system browser.
 - **Library:** import subscriptions from FreeTube, NewPipe or Google Takeout. SQLite export includes local playlists, history and positions, not media files, cookies or OAuth tokens.
 - **Keyboard:** `K` or Space plays/pauses, `M` mutes, `F` toggles fullscreen and `Alt`+Left goes back. Navigate Shorts with the wheel, arrows or a vertical swipe.
 
@@ -67,7 +67,7 @@ cargo test --release -- --include-ignored --nocapture  # public network integrat
 ```
 
 - Tested real search and pagination, comments, Shorts, format resolution, video and audio-only playback, offline decoding, persistent progress and scrolling. Android playback was checked against a public stream, with picture-in-picture and screen-off audio also exercised.
-- Executed on Linux and an Android 11 x86_64 emulator. ARM variants are built separately; physical phones, Windows, macOS and authenticated writes were not tested here.
+- The interface was exercised on Linux and an Android 11 x86_64 emulator. ARM variants are built separately. Native builds and offline automated tests passed on Windows and macOS; their interfaces, physical phones and authenticated writes have not been tested here.
 - YouTube determines available formats, captions, thumbnails, chapters and continuations. It does not publish total dislike counts. Private or restricted videos depend on the account, and internal endpoints can change without notice.
 - Spanish is the primary UI language. English changes the requested YouTube language and main navigation; some controls remain in Spanish.
 - Desktop uses `libmpv2` because the original `mpv` crate expects removed libmpv functions. X11 and Windows use a native child window; Wayland and macOS use the render API. Android uses Media3, native codecs and a media service.

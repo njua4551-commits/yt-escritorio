@@ -49,6 +49,7 @@ pub fn draw(a: &mut App, ctx: &Context) {
             .show(ctx, |_| {});
         return;
     }
+    let safe = ctx.available_rect();
     if ctx.input(|i| i.key_pressed(Key::Escape)) {
         if !matches!(a.dialog, Dialog::None) {
             a.dialog = Dialog::None;
@@ -62,7 +63,7 @@ pub fn draw(a: &mut App, ctx: &Context) {
         a.back();
     }
     if !a.full && !a.pip {
-        let compact = ctx.input(|i| i.screen_rect().width() < 600.);
+        let compact = safe.width() < 600.;
         TopBottomPanel::top("top")
             .exact_height(56.)
             .show_separator_line(false)
@@ -76,29 +77,9 @@ pub fn draw(a: &mut App, ctx: &Context) {
             });
         if compact {
             TopBottomPanel::bottom("navegación")
-                .exact_height(52.)
-                .show(ctx, |ui| {
-                    ui.columns(4, |cols| {
-                        for (col, (glyph, label, route)) in cols.iter_mut().zip([
-                            (ic::HOUSE, "Inicio", Route::Home),
-                            (ic::LIGHTNING, "Shorts", Route::Shorts),
-                            (ic::STACK, "Suscripciones", Route::Subscriptions),
-                            (ic::DOWNLOAD_SIMPLE, "Biblioteca", Route::Downloads),
-                        ]) {
-                            if col
-                                .add_sized(
-                                    col.available_size(),
-                                    Button::new(format!("{glyph}\n{label}"))
-                                        .selected(a.route == route)
-                                        .frame(false),
-                                )
-                                .clicked()
-                            {
-                                a.navigate(route);
-                            }
-                        }
-                    });
-                });
+                .exact_height(56.)
+                .frame(Frame::NONE.fill(ctx.style().visuals.panel_fill))
+                .show(ctx, |ui| compact_navigation(a, ui));
         }
         if a.settings.music
             && !matches!(a.route, Route::Watch(_) | Route::Shorts)
@@ -177,14 +158,15 @@ pub fn draw(a: &mut App, ctx: &Context) {
                 _ => feeds::view(a, ui),
             }
         });
-    dialogs::show(a, ctx);
+    dialogs::show(a, ctx, safe);
     if let Some((msg, _)) = &a.toast {
         Area::new(Id::new("estado"))
             .order(Order::Tooltip)
+            .constrain_to(safe)
             .anchor(Align2::LEFT_BOTTOM, vec2(20., -18.))
             .show(ctx, |ui| {
                 Frame::popup(ui.style()).inner_margin(12).show(ui, |ui| {
-                    ui.set_max_width(550.);
+                    ui.set_max_width((safe.width() - 68.).clamp(1., 550.));
                     ui.label(msg);
                 });
             });
@@ -293,6 +275,71 @@ fn compact_header(a: &mut App, ui: &mut Ui) {
                         }
                     });
                 });
+        }
+    });
+}
+fn compact_navigation(a: &mut App, ui: &mut Ui) {
+    let en = a.settings.lang == "en";
+    ui.spacing_mut().item_spacing.x = 0.;
+    let width = ui.available_width() / 4.;
+    ui.horizontal(|ui| {
+        for (glyph, label, route) in [
+            (ic::HOUSE, if en { "Home" } else { "Inicio" }, Route::Home),
+            (ic::LIGHTNING, "Shorts", Route::Shorts),
+            (
+                ic::STACK,
+                if en { "Subscriptions" } else { "Suscripciones" },
+                Route::Subscriptions,
+            ),
+            (
+                ic::DOWNLOAD_SIMPLE,
+                if en { "Library" } else { "Biblioteca" },
+                Route::Downloads,
+            ),
+        ] {
+            let selected = a.route == route;
+            let (rect, response) = ui.allocate_exact_size(vec2(width, 56.), Sense::click());
+            response.widget_info(|| {
+                WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label)
+            });
+            if selected || response.has_focus() || response.hovered() {
+                let bg = Rect::from_center_size(
+                    pos2(rect.center().x, rect.top() + 17.),
+                    vec2(48_f32.min(width), 27.),
+                );
+                ui.painter().rect_filled(bg, 14, style::surface(ui));
+            }
+            let color = ui.visuals().text_color();
+            ui.painter().text(
+                pos2(rect.center().x, rect.top() + 17.),
+                Align2::CENTER_CENTER,
+                glyph,
+                FontId::proportional(21.),
+                color,
+            );
+            let label_font = FontId::proportional(11.5);
+            let label = if route == Route::Subscriptions
+                && ui
+                    .painter()
+                    .layout_no_wrap(label.into(), label_font.clone(), color)
+                    .size()
+                    .x
+                    > width - 4.
+            {
+                if en { "Subs" } else { "Suscritos" }
+            } else {
+                label
+            };
+            ui.painter().text(
+                pos2(rect.center().x, rect.top() + 40.),
+                Align2::CENTER_CENTER,
+                label,
+                label_font,
+                color,
+            );
+            if response.clicked() {
+                a.navigate(route);
+            }
         }
     });
 }

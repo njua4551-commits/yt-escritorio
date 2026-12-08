@@ -151,6 +151,7 @@ impl App {
                     )?);
                 }
                 if let Some(p) = &mut self.player {
+                    p.set_resume(w.resume_volume, w.resume_paused)?;
                     if let Some(f) = &w.file {
                         #[cfg(not(target_os = "android"))]
                         p.offline(f, w.start, &self.settings)?;
@@ -169,8 +170,6 @@ impl App {
                         };
                         p.stream(m, quality, w.start, &self.settings)?;
                     }
-                    p.volume(w.resume_volume)?;
-                    p.set_paused(w.resume_paused)?;
                 }
                 Ok(())
             })();
@@ -190,6 +189,14 @@ impl App {
         }
         let Some(p) = &mut self.player else { return };
         p.tick();
+        #[cfg(target_os = "android")]
+        if p.stopped {
+            self.stop_video();
+            if matches!(self.route, Route::Watch(_) | Route::Shorts) {
+                self.enter(Route::History);
+            }
+            return;
+        }
         if p.forbidden && w.file.is_none() && !w.retried {
             w.retried = true;
             w.start = p.pos;
@@ -278,7 +285,7 @@ impl App {
             self.toggle_pip();
         }
         if let Some(w) = &mut self.watch {
-            if let Some(mut p) = self.player.take() {
+            if let Some(p) = &mut self.player {
                 if p.ready {
                     w.start = p.pos;
                 }
@@ -286,12 +293,19 @@ impl App {
                 w.resume_paused = p.paused;
                 p.hide();
             }
+            // Desktop changes mpv backends; Android keeps its foreground service
+            // and replaces the source, so an old stop cannot cancel the new load.
+            #[cfg(not(target_os = "android"))]
+            {
+                self.player = None;
+            }
             w.started = false;
             w.finished = false;
             w.error.clear();
         }
         self.settings.music = on;
         self.persist();
+        self.ctx.request_repaint();
     }
     pub fn fullscreen(&mut self) {
         if self.pip {
