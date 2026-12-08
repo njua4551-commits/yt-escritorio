@@ -3,6 +3,36 @@ use anyhow::{Context, Result, ensure};
 use std::time::Duration;
 
 #[test]
+fn youtube_handoff_links_only_to_the_current_public_video() {
+    let mut card = Card {
+        id: "jNQXAC9IVRw".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        card.public_video_link(7.9).as_deref(),
+        Some("https://www.youtube.com/watch?v=jNQXAC9IVRw&t=7s")
+    );
+    card.live = true;
+    assert_eq!(
+        card.public_video_link(7.).as_deref(),
+        Some("https://www.youtube.com/watch?v=jNQXAC9IVRw")
+    );
+    card.kind = Kind::Short;
+    assert_eq!(
+        card.public_video_link(0.).as_deref(),
+        Some("https://www.youtube.com/shorts/jNQXAC9IVRw")
+    );
+    card.kind = Kind::Playlist;
+    assert!(card.public_video_link(0.).is_none());
+    card.kind = Kind::Video;
+    card.local_source = "/media/archivo.mp4".into();
+    assert!(card.public_video_link(0.).is_none());
+    card.local_source.clear();
+    card.id = "abc?extra=x".into();
+    assert!(card.public_video_link(0.).is_none());
+}
+
+#[test]
 fn library_survives_restart_and_restore() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("biblioteca.sqlite3");

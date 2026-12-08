@@ -1,5 +1,5 @@
 use super::*;
-use crate::{api::Api, downloads::Download};
+use crate::downloads::Download;
 use egui_extras::{Column, TableBuilder};
 pub fn lists(a: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
@@ -244,74 +244,4 @@ fn job_actions(a: &mut App, ui: &mut Ui, j: &Download) {
         a.feedback(r);
         a.refresh_jobs();
     }
-}
-pub fn settings(a: &mut App, ui: &mut Ui) {
-    let en = a.settings.lang == "en";
-    ui.heading(if en { "Settings" } else { "Ajustes" });
-    ui.add_space(8.);
-    ScrollArea::vertical().id_salt("ajustes").auto_shrink([false,false]).show(ui,|ui|{
-        ui.set_max_width(860.);let old=serde_json::to_string(&a.settings).unwrap_or_default();
-        let captions=(a.settings.sub_size,a.settings.sub_color.clone());
-        section(ui,if en{"Appearance"}else{"Apariencia"});
-        ui.horizontal_wrapped(|ui|{
-            ComboBox::from_label(if en{"Theme"}else{"Tema"}).selected_text(&a.settings.theme).show_ui(ui,|ui|{for t in ["Sistema","Claro","Oscuro"]{ui.selectable_value(&mut a.settings.theme,t.into(),t);}});
-            let lang=a.settings.lang.clone();ComboBox::from_label(if en{"Language"}else{"Idioma"}).selected_text(if en{"English"}else{"Español (Argentina)"}).show_ui(ui,|ui|{
-                ui.selectable_value(&mut a.settings.lang,"es".into(),"Español (Argentina)");ui.selectable_value(&mut a.settings.lang,"en".into(),"English");});
-            if a.settings.lang!=lang && let Ok(api)=Api::new(a.api.account.clone(),&a.settings.lang){a.api=api;}
-        });
-        section(ui,if en{"Playback"}else{"Reproducción"});
-        if ui.selectable_label(a.settings.music,format!("{}  {}",ic::HEADPHONES,if en{"Music mode · Audio only"}else{"Modo música · Solo audio"})).clicked(){a.music_mode();}
-        ui.horizontal_wrapped(|ui|{
-            ComboBox::from_label("Calidad por defecto").selected_text(quality(a.settings.quality)).show_ui(ui,|ui|{for h in [0,2160,1440,1080,720,480,360,240,144]{ui.selectable_value(&mut a.settings.quality,h,quality(h));}});
-            ComboBox::from_label("Velocidad").selected_text(format!("{}×",a.settings.speed)).show_ui(ui,|ui|{for s in [0.25,0.5,0.75,1.,1.25,1.5,1.75,2.]{ui.selectable_value(&mut a.settings.speed,s,format!("{s}×"));}});
-        });ui.checkbox(&mut a.settings.autoplay,"Reproducir el siguiente video automáticamente");ui.checkbox(&mut a.settings.captions,"Activar subtítulos al abrir un video");
-        ui.horizontal_wrapped(|ui|{ui.label("Idioma de subtítulos");ui.add(TextEdit::singleline(&mut a.settings.caption_lang).desired_width(52.));
-            ui.add(Slider::new(&mut a.settings.sub_size,16..=86).text("Tamaño"));ComboBox::from_label("Color").selected_text(&a.settings.sub_color).show_ui(ui,|ui|{
-                for(hex,n)in[("#FFFFFF","Blanco"),("#FFFF00","Amarillo"),("#00FFFF","Cian"),("#00FF00","Verde")]{ui.selectable_value(&mut a.settings.sub_color,hex.into(),n);}});});
-        ui.checkbox(&mut a.settings.sponsor,"Saltar segmentos de SponsorBlock");if a.settings.sponsor{ui.horizontal_wrapped(|ui|{
-            for(k,n)in[("sponsor","Patrocinios"),("intro","Introducciones"),("outro","Créditos"),("selfpromo","Autopromoción"),("interaction","Interacción"),("preview","Avances"),("music_offtopic","Interludios"),("filler","Relleno")]{
-                let mut checked=a.settings.categories.iter().any(|v|v==k);if ui.checkbox(&mut checked,n).changed(){a.settings.categories.retain(|v|v!=k);if checked{a.settings.categories.push(k.into());}}}
-        });}
-        section(ui,if en{"Downloads"}else{"Descargas"});ui.horizontal_wrapped(|ui|{ui.label(a.settings.folder.display().to_string());if pill(ui,"Cambiar carpeta",false).clicked(){a.file_action("folder");}});
-        ui.add(Slider::new(&mut a.settings.concurrency,1..=8).text("Descargas simultáneas"));
-        section(ui,if en{"Account and privacy"}else{"Cuenta y privacidad"});ui.horizontal_wrapped(|ui|{
-            if pill(ui,if a.api.account.active(){"Administrar sesión"}else{"Iniciar sesión"},false).clicked(){a.dialog=Dialog::Session;}
-            ui.checkbox(&mut a.settings.pause_history,"Pausar historial de reproducción");});
-        ui.horizontal_wrapped(|ui|{if ui.button("Borrar búsquedas locales").clicked(){let r=a.db.0.execute("DELETE FROM searches",[]);match r{Ok(_)=>{a.suggestions.clear();a.message("Búsquedas borradas");},Err(e)=>a.message(e.to_string())}}
-            if ui.button("Borrar historial de reproducción").clicked(){a.dialog=Dialog::ClearHistory;}});
-        section(ui,if en{"Library"}else{"Biblioteca"});ui.horizontal_wrapped(|ui|{if ui.button("Importar suscripciones").clicked(){a.file_action("import");}
-            if ui.button("Exportar biblioteca").clicked() {
-                a.file_action("export");
-            }
-            if ui.button("Restaurar copia").clicked() {
-                a.dialog = Dialog::Restore;
-            }
-        });
-        small(ui,"FreeTube, NewPipe y Google Takeout (JSON, DB, CSV o ZIP). La copia de biblioteca no incluye archivos de video ni credenciales.");
-        section(ui,if en{"Tools"}else{"Herramientas"});ui.checkbox(&mut a.settings.update,"Actualizar yt-dlp automáticamente");
-        ui.horizontal_wrapped(|ui|{if ui.button("Buscar actualización de yt-dlp").clicked(){a.update_tool(true);}
-            #[cfg(not(target_os="android"))]{
-                if ui.add_enabled(!a.working,Button::new("Instalar proveedor de integridad")).clicked(){a.provider();}
-                if ui.button("Elegir modelo de voz").clicked(){a.file_action("whisper");}
-            }
-        });if a.working{ui.spinner();}
-        if captions!=(a.settings.sub_size,a.settings.sub_color.clone()) && let Some(p)=&a.player {
-            let result=p.style(&a.settings); a.feedback(result);
-        }
-        if serde_json::to_string(&a.settings).unwrap_or_default()!=old{style::theme(ui.ctx(),&a.settings);a.persist();}
-    });
-}
-fn quality(h: u32) -> String {
-    if h == 0 {
-        "Automática".into()
-    } else {
-        format!("{h}p")
-    }
-}
-fn section(ui: &mut Ui, s: &str) {
-    ui.add_space(12.);
-    ui.separator();
-    ui.add_space(4.);
-    ui.label(RichText::new(s).strong().size(18.));
-    ui.add_space(4.);
 }

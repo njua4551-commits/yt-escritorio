@@ -3,6 +3,56 @@ use crate::{account::OAuth, resources};
 use anyhow::{Context, ensure};
 use rusqlite::params;
 impl App {
+    pub fn youtube_link(&self) -> Option<String> {
+        let w = self.watch.as_ref()?;
+        if !matches!(self.route, Route::Watch(_) | Route::Shorts) || w.file.is_some() {
+            return None;
+        }
+        let pos = self
+            .player
+            .as_ref()
+            .filter(|p| p.ready)
+            .map_or(w.start, |p| p.pos);
+        w.card.public_video_link(pos)
+    }
+
+    pub fn open_in_youtube(&mut self) {
+        let Some(link) = self.youtube_link() else {
+            return;
+        };
+        let serial = self.serial;
+        let was_paused = self
+            .watch
+            .as_mut()
+            .is_some_and(|w| std::mem::replace(&mut w.resume_paused, true));
+        self.dialog = Dialog::None;
+        self.task(
+            async move {
+                tokio::task::spawn_blocking(move || -> Result<()> {
+                    #[cfg(target_os = "android")]
+                    crate::android::call("openYouTube", &link)?;
+                    #[cfg(not(target_os = "android"))]
+                    webbrowser::open(&link)
+                        .context("No se pudo abrir el navegador predeterminado")?;
+                    Ok(())
+                })
+                .await?
+            },
+            move |a, result| match result {
+                Ok(()) if a.serial == serial => a.control(|p| p.pause()),
+                Err(e) => {
+                    if a.serial == serial
+                        && let Some(w) = &mut a.watch
+                    {
+                        w.resume_paused = was_paused;
+                    }
+                    a.message(e);
+                }
+                _ => {}
+            },
+        );
+    }
+
     pub fn open_local_file(&self) {
         self.task(
             async {

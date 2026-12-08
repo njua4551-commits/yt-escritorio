@@ -231,6 +231,10 @@ impl Player {
     pub fn toggle(&self) -> Result<()> {
         self.cmd(&["cycle", "pause"])
     }
+    pub fn pause(&self) -> Result<()> {
+        self.mpv().set_property("pause", true)?;
+        Ok(())
+    }
     pub fn set_resume(&mut self, volume: f64, paused: bool) -> Result<()> {
         self.volume(volume)?;
         self.mpv().set_property("pause", paused)?;

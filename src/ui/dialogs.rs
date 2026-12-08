@@ -92,33 +92,58 @@ fn session(a: &mut App, ui: &mut Ui) {
             a.dialog = Dialog::None;
         }
         ui.separator();
+    } else {
+        ui.label("Podés mirar videos, seguir canales y guardar playlists en este equipo sin iniciar sesión.");
+        if a.youtube_link().is_some() {
+            if ui.button("Abrir este video en YouTube ↗").clicked() {
+                a.open_in_youtube();
+            }
+            small(
+                ui,
+                "Para comentar o dar Me gusta con tu cuenta de YouTube. Se abre fuera de esta app.",
+            );
+        } else if cfg!(target_os = "android") {
+            small(
+                ui,
+                "Para usar tu cuenta sin importar archivos, elegí «Comentar en YouTube» debajo de un video.",
+            );
+        }
+        ui.add_space(4.);
     }
     if cfg!(target_os = "android") {
-        ui.add(Label::new(MOBILE_SESSION_HELP).wrap());
-        if ui
-            .add(
-                Button::new("Importar archivo de sesión")
-                    .corner_radius(24)
-                    .min_size(vec2(0., 48.)),
-            )
-            .clicked()
-        {
-            a.login_browser("import".into());
-        }
+        CollapsingHeader::new("Conectar una sesión dentro de la app").show(ui, |ui| {
+            ui.add(Label::new(MOBILE_SESSION_HELP).wrap());
+            if ui
+                .add(Button::new("Importar archivo de sesión").min_size(vec2(0., 48.)))
+                .clicked()
+            {
+                a.login_browser("import".into());
+            }
+            manual_oauth(a, ui);
+        });
     } else {
-        ui.label("Usá la sesión de YouTube de tu navegador.");
-        ComboBox::from_label("Navegador")
-            .selected_text(&a.browser)
-            .show_ui(ui, |ui| {
-                for browser in ["firefox", "chrome", "edge", "brave"] {
-                    ui.selectable_value(&mut a.browser, browser.into(), browser);
+        ui.strong("Conectar con tu navegador");
+        ui.label("Elegí el navegador donde ya iniciaste sesión en YouTube. La app usará esa sesión en este equipo.");
+        ui.horizontal_wrapped(|ui| {
+            for (id, name) in [
+                ("firefox", "Firefox"),
+                ("chrome", "Chrome"),
+                ("edge", "Edge"),
+                ("brave", "Brave"),
+            ] {
+                if pill(ui, name, false).clicked() {
+                    a.login_browser(id.into());
                 }
-            });
-        if pill(ui, "Importar sesión", true).clicked() {
-            a.login_browser(a.browser.clone());
-        }
+            }
+        });
+        manual_oauth(a, ui);
     }
-    ui.add_space(4.);
+    if !a.api.account.active() && ui.button("Seguir sin cuenta").clicked() {
+        a.dialog = Dialog::None;
+    }
+}
+
+fn manual_oauth(a: &mut App, ui: &mut Ui) {
     CollapsingHeader::new("Conectar con Google OAuth").show(ui, |ui| {
         ui.label("Necesitás una credencial de aplicación de escritorio con YouTube Data API v3 habilitada.");
         let width = ui.available_width();

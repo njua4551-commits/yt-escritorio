@@ -707,9 +707,19 @@ fn comments(a: &mut App, ui: &mut Ui) {
         return;
     }
     if !a.api.account.active() {
-        if ui.link("Iniciar sesión para comentar").clicked() {
-            a.dialog = Dialog::Session;
-        }
+        ui.horizontal_wrapped(|ui| {
+            if a.youtube_link().is_some()
+                && ui
+                    .link("Comentar en YouTube ↗")
+                    .on_hover_text("Abrir este video en YouTube con tu cuenta")
+                    .clicked()
+            {
+                a.open_in_youtube();
+            }
+            if ui.link("Conectar cuenta aquí").clicked() {
+                a.dialog = Dialog::Session;
+            }
+        });
     } else {
         if let Some(c) = &w.replying {
             ui.label(format!("Respuesta a {}", c.author));

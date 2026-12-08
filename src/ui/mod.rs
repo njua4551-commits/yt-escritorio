@@ -1,6 +1,7 @@
 mod dialogs;
 mod feeds;
 mod library;
+mod settings;
 pub mod style;
 mod watch;
 mod widgets;
@@ -152,7 +153,7 @@ pub fn draw(a: &mut App, ctx: &Context) {
             match a.route.clone() {
                 Route::Watch(_) => watch::view(a, ui),
                 Route::Shorts => watch::shorts(a, ui),
-                Route::Settings => library::settings(a, ui),
+                Route::Settings => settings::view(a, ui),
                 Route::Downloads => library::downloads(a, ui),
                 Route::Lists => library::lists(a, ui),
                 _ => feeds::view(a, ui),

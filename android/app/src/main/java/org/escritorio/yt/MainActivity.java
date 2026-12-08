@@ -32,6 +32,7 @@ public final class MainActivity extends NativeActivity {
     private volatile String insets="0,0,0,0";
     private volatile boolean pinned;
     private boolean enteringPip;
+    private boolean openingYouTube;
     private final java.util.concurrent.atomic.AtomicReference<String> shared = new java.util.concurrent.atomic.AtomicReference<>("");
     private final Documents documents = new Documents(this);
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -109,6 +110,7 @@ public final class MainActivity extends NativeActivity {
                 case "finishExport":documents.finishExport(new File(arg));return "";
                 case "shared":return shared.getAndSet("");
                 case "mediaName":return documents.name(Uri.parse(arg));
+                case "openYouTube":return openYouTube(Uri.parse(arg));
                 case "state":return PlaybackService.snapshot;
                 case "decoders":return decoders();
                 case "insets":return pinned?"pinned":insets;
@@ -141,6 +143,33 @@ public final class MainActivity extends NativeActivity {
         Intent i=new Intent(this,PlaybackService.class).setAction(op).putExtra("arg",arg);
         if(foreground)startForegroundService(i);
         else if(videoActive || PlaybackService.active!=null)startService(i);
+    }
+    private String openYouTube(Uri uri) throws Exception {
+        if (!"https".equals(uri.getScheme()) || !"www.youtube.com".equals(uri.getHost()))
+            throw new IllegalArgumentException("Enlace de YouTube no válido");
+        FutureTask<String> launch = new FutureTask<>(() -> {
+            Intent view = new Intent(Intent.ACTION_VIEW, uri);
+            openingYouTube = true;
+            try {
+                try {
+                    startActivity(new Intent(view).setPackage("com.google.android.youtube"));
+                } catch (ActivityNotFoundException noApp) {
+                    startActivity(view);
+                }
+                PlaybackService service = PlaybackService.active;
+                if (service != null && service.player != null) service.player.pause();
+                return "";
+            } catch (ActivityNotFoundException noBrowser) {
+                openingYouTube = false;
+                return "ERROR:No hay una aplicación que pueda abrir este enlace de YouTube.";
+            } catch (RuntimeException error) {
+                openingYouTube = false;
+                throw error;
+            }
+        });
+        runOnUiThread(launch);
+        try { return launch.get(10, TimeUnit.SECONDS); }
+        finally { launch.cancel(false); }
     }
     void attached(PlaybackService s){
         music=s.music;videoActive=s.player!=null;place();
@@ -200,7 +229,8 @@ public final class MainActivity extends NativeActivity {
             if(!enterPictureInPictureMode(params()))enteringPip=false;
         }
     }
-    @Override protected void onUserLeaveHint(){super.onUserLeaveHint();enterPip();}
+    @Override protected void onResume(){super.onResume();openingYouTube=false;}
+    @Override protected void onUserLeaveHint(){super.onUserLeaveHint();if(!openingYouTube)enterPip();}
     @Override public void onPictureInPictureModeChanged(boolean pip,Configuration c){
         super.onPictureInPictureModeChanged(pip,c);pinned=pip;enteringPip=false;place();
     }

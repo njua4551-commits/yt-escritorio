@@ -98,6 +98,20 @@ impl Card {
         };
         format!("https://www.youtube.com/{path}{}", self.id)
     }
+    pub fn public_video_link(&self, position: f64) -> Option<String> {
+        if !self.local_source.is_empty()
+            || !matches!(self.kind, Kind::Video | Kind::Short)
+            || self.id.len() != 11
+            || !valid_id(&self.id)
+        {
+            return None;
+        }
+        let mut link = self.link();
+        if self.kind == Kind::Video && !self.live && position.is_finite() && position >= 1. {
+            link.push_str(&format!("&t={}s", position as u64));
+        }
+        Some(link)
+    }
 }
 pub fn watch(id: &str) -> String {
     format!("https://www.youtube.com/watch?v={id}")
@@ -231,7 +245,7 @@ pub struct WatchInfo {
     pub title: String,
     pub views: String,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub theme: String,
