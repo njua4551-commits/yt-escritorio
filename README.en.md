@@ -47,7 +47,9 @@ The first Home frame was presented in 0.44 s with the OS file cache intact. With
 |---|---|
 | Linux | Install libmpv development files, `pkg-config`, OpenGL/EGL, X11/Xext or Wayland and a desktop portal. Building the token provider may require Cairo and Pango. `python3 scripts/build.py --install` creates **YT Escritorio** in the app menu; keep `dist/yt-escritorio/` in place. |
 | macOS | Xcode command-line tools and Homebrew `mpv ffmpeg cmake node`. Output: `dist/YT Escritorio.app` (ad-hoc signed). The target Mac needs Homebrew libmpv and its dependencies. |
-| Windows | Rust MSVC, Visual Studio Build Tools, CMake, FFmpeg and Node on `PATH`. Place the libmpv import library on `LIB` and set `MPV_DLL_DIR` to the DLL directory. Run `py -3 scripts/build.py`; output: `dist/yt-escritorio/`. |
+| Windows | Rust MSVC, Visual Studio Build Tools with C++, CMake, FFmpeg and Node on `PATH`. Run `py -3 scripts/build.py`; the script downloads libmpv, verifies its SHA-256 and builds `mpv.lib` for MSVC. The executable and DLLs are in `dist/yt-escritorio/`. To use a different libmpv, put its import library on `LIB` and set `MPV_DLL_DIR` to its DLL directory. |
+
+[Native desktop builds](https://github.com/njua4551-commits/yt-escritorio/actions/workflows/desktop.yml) shows the results of building the executable and running local tests on Windows and macOS.
 
 The desktop executable accepts search text, a URL or a local file. `yt-dlp` updates are SHA-256 checked. The integrity provider runs on demand. Desktop voice search uses local Whisper (the model is downloaded on first use); Android uses the system recognizer.
 

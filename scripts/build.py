@@ -40,6 +40,12 @@ def main():
         subprocess.run([sys.executable, ROOT / "scripts" / script], check=True)
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / ("cargo.exe" if os.name == "nt" else "cargo"))
     env = os.environ.copy()
+    if system == "Windows" and not env.get("MPV_DLL_DIR"):
+        from windows_mpv import prepare
+        env["MPV_DLL_DIR"] = str(prepare())
+        flags = env.get("CARGO_ENCODED_RUSTFLAGS")
+        parts = flags.split("\x1f") if flags else env.get("RUSTFLAGS", "").split()
+        env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join([*parts, "-Lnative=" + env["MPV_DLL_DIR"]])
     if system == "Darwin":
         mpv_prefix = subprocess.check_output(["brew", "--prefix", "mpv"], text=True).strip()
         env["RUSTFLAGS"] = env.get("RUSTFLAGS", "") + f" -L native={mpv_prefix}/lib"
@@ -79,7 +85,8 @@ def main():
     staged = binaries / (name + ".new")
     shutil.copy2(build_dir / name, staged)
     os.replace(staged, binaries / name)
-    shutil.copy2(ROOT / "README.md", resources)
+    for readme in ["README.md", "README.en.md"]:
+        shutil.copy2(ROOT / readme, resources)
     shutil.copy2(ROOT / "resources/app-icon.svg", resources)
     if system == "Darwin":
         subprocess.run(["codesign", "--force", "--deep", "--sign", "-", pkg], check=True)

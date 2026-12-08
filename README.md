@@ -41,7 +41,7 @@ python3 scripts/build.py --install         # Linux: también registra «YT Escri
 | --- | --- |
 | Linux | libmpv con cabeceras, `pkg-config`, OpenGL/EGL, Wayland o X11 y Xext, un portal de escritorio para el selector de archivos. El proveedor de integridad usa Node y canvas (puede requerir Cairo y Pango para compilar). La salida es `dist/yt-escritorio/yt-escritorio`. El lanzador instalado apunta a esa carpeta. |
 | macOS | Xcode Command Line Tools; instalá `mpv`, `ffmpeg`, `cmake` y `node` con Homebrew. Salida: `dist/YT Escritorio.app`, con firma ad hoc para uso local. libmpv y sus dependencias de Homebrew deben estar instaladas en el equipo de destino. |
-| Windows | Rust MSVC, Visual Studio Build Tools, CMake, FFmpeg y Node en `PATH`; colocá la biblioteca de importación de libmpv en `LIB` y definí `MPV_DLL_DIR` con sus DLL. Ejecutá `py -3 scripts/build.py`; el ejecutable y las DLL quedan en `dist/yt-escritorio/`. |
+| Windows | Rust MSVC, Visual Studio Build Tools con C++, CMake, FFmpeg y Node en `PATH`. Ejecutá `py -3 scripts/build.py`; el script descarga libmpv, comprueba su SHA-256 y genera `mpv.lib` para MSVC. El ejecutable y las DLL quedan en `dist/yt-escritorio/`. Para usar otra copia de libmpv, indicá su biblioteca de importación en `LIB` y sus DLL en `MPV_DLL_DIR`. |
 
 El ejecutable acepta una búsqueda, una URL o un archivo local:
 
@@ -51,6 +51,8 @@ El ejecutable acepta una búsqueda, una URL o un archivo local:
 ```
 
 El sidecar `yt-dlp` y sus actualizaciones se verifican con SHA-256. El proveedor `bgutil` empaquetado se ejecuta bajo demanda, sin mantener un servidor Node abierto. El dictado de escritorio usa Whisper local; el modelo se descarga en el primer uso. Android usa el reconocedor de voz que tenga instalado el sistema.
+
+[Compilaciones nativas](https://github.com/njua4551-commits/yt-escritorio/actions/workflows/desktop.yml) muestra el resultado de compilar el ejecutable y correr las pruebas locales en Windows y macOS.
 
 ## Compilar el APK
 

@@ -1,0 +1,40 @@
+name: Desktop native builds
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'migrations/**', 'Cargo.*', 'scripts/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Locate libmpv (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = python scripts/windows_mpv.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          "CARGO_ENCODED_RUSTFLAGS=-Lnative=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Locate libmpv (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew list --versions mpv || brew install mpv
+          echo "RUSTFLAGS=-Lnative=$(brew --prefix mpv)/lib" >> "$GITHUB_ENV"
+      - run: cargo build --release --locked --bin yt-escritorio
+      - run: cargo test --release --locked --bin yt-escritorio

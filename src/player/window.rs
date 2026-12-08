@@ -1,5 +1,7 @@
 use anyhow::Result;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use raw_window_handle::HasWindowHandle;
+#[cfg(any(target_os = "linux", windows))]
+use raw_window_handle::RawWindowHandle;
 
 pub struct Host {
     pub id: i64,
@@ -55,7 +57,7 @@ impl Host {
                     "No se pudo crear la superficie de video HWND"
                 );
                 return Ok(Some(Self {
-                    id: id as usize as u32 as i64,
+                    id: id as isize as i64,
                     last: [0; 4],
                 }));
             }
