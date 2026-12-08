@@ -7,6 +7,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
@@ -50,10 +51,11 @@ def main():
         binaries = pkg / "Contents/MacOS"
         resources = pkg / "Contents/Resources"
         binaries.mkdir(parents=True, exist_ok=True)
+        version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
         with (pkg / "Contents/Info.plist").open("wb") as f:
             plistlib.dump(dict(CFBundleIdentifier="org.escritorio.yt-escritorio", CFBundleName="YT Escritorio",
                                CFBundleExecutable=name, CFBundlePackageType="APPL", CFBundleVersion="1",
-                               CFBundleShortVersionString="0.1.0", NSHighResolutionCapable=True,
+                               CFBundleShortVersionString=version, NSHighResolutionCapable=True,
                                NSMicrophoneUsageDescription="Dictar una búsqueda de videos."), f)
     else:
         pkg = DIST / "yt-escritorio"
