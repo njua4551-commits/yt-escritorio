@@ -1,0 +1,72 @@
+[package]
+name = "yt-escritorio"
+version = "0.1.0"
+edition = "2024"
+description = "Cliente de escritorio de YouTube con egui y libmpv"
+
+[lib]
+name = "yt_mobile"
+path = "src/mobile.rs"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+csv = "1.3"
+directories = "6"
+eframe = { version = "0.32.3", default-features = false, features = ["glow", "default_fonts"] }
+egui_extras = "0.32.3"
+egui-phosphor = "0.10"
+fs2 = "0.4"
+futures-util = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+winit = "0.30"
+libc = "0.2"
+rand = "0.9"
+quick-xml = { version = "0.38", features = ["serialize"] }
+raw-window-handle = "0.6"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "gzip", "stream"] }
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "process", "fs", "macros", "sync"] }
+url = "2"
+webbrowser = "1"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11-dl = "2.21"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { version = "0.32.3", default-features = false, features = ["x11", "wayland", "accesskit"] }
+mpv = { package = "libmpv2", version = "6" }
+libmpv2-sys = "4"
+libloading = "0.8"
+self_cell = "1"
+rfd = "0.15"
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.32.3", default-features = false, features = ["android-native-activity"] }
+jni = "0.21"
+ndk-context = "0.1"
+ndk-sys = "0.6"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+opt-level = "s"
+codegen-units = 1
+
+[profile.dev]
+debug = 0

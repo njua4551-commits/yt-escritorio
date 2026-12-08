@@ -1,0 +1,162 @@
+use crate::{account::Account, api::Api, data::*, db::Db, downloads, extract::Extractor};
+use anyhow::{Context, Result, ensure};
+use std::time::Duration;
+
+#[test]
+fn library_survives_restart_and_restore() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("biblioteca.sqlite3");
+    let backup = dir.path().join("respaldo.sqlite3");
+    let card = Card {
+        id: "jNQXAC9IVRw".into(),
+        title: "Me at the zoo".into(),
+        ..Default::default()
+    };
+    let mut db = Db::open(&path)?;
+    db.record(&card, 7., 19.)?;
+    let list = db.create_list("Para después", None)?;
+    db.in_list(list, &card, true)?;
+    db.export(&backup)?;
+    db.clear_history(None)?;
+    db.in_list(list, &card, false)?;
+    db.restore(&backup)?;
+    drop(db);
+    let db = Db::open(&path)?;
+    ensure!(db.progress(&card.id)? == 7. && db.contains(list, &card.id)?);
+    db.record(&card, 19., 19.)?;
+    ensure!(db.progress(&card.id)? == 0. && db.history(true)?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "usa YouTube público, sin cuenta"]
+async fn public_youtube() -> Result<()> {
+    let api = Api::new(Account::default(), "es")?;
+    let search = api.search("Me at the zoo", &Filters::default()).await?;
+    ensure!(
+        !search.items.is_empty() && !search.next.is_empty(),
+        "Búsqueda sin resultados o continuación"
+    );
+    let second = api
+        .more("search", &search.next)
+        .await
+        .context("Continuación de búsqueda")?;
+    ensure!(!second.items.is_empty(), "No se pudo paginar la búsqueda");
+    let watch = api.watch("jNQXAC9IVRw").await?;
+    ensure!(
+        !watch.title.is_empty() && !watch.comments.is_empty(),
+        "Faltan datos de la página de video"
+    );
+    let shorts = api.shorts().await.context("Primeros Shorts")?;
+    let thread = api
+        .comments(&watch.comments)
+        .await
+        .context("Primeros comentarios")?;
+    ensure!(
+        !thread.items.is_empty() && !thread.next.is_empty(),
+        "Hilo sin comentarios o sin continuación"
+    );
+    println!(
+        "{}: {} resultados, {} en la segunda página, {} comentarios, {} relacionados",
+        watch.title,
+        search.items.len(),
+        second.items.len(),
+        thread.items.len(),
+        watch.related.items.len()
+    );
+    ensure!(
+        shorts.items.len() >= 2,
+        "El feed de Shorts no permite avanzar: {} elementos",
+        shorts.items.len()
+    );
+    ensure!(
+        !shorts.next.is_empty()
+            && !api
+                .more(&shorts.next_path, &shorts.next)
+                .await?
+                .items
+                .is_empty(),
+        "Falló la continuación de Shorts"
+    );
+    ensure!(
+        !api.suggest("documental").await?.is_empty(),
+        "No se recibieron sugerencias"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "descarga real de un video público corto con yt-dlp y FFmpeg"]
+fn download_and_decode() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().to_owned();
+    let paths = Paths {
+        db: root.join("biblioteca.sqlite3"),
+        cache: root.join("cache"),
+        tools: root.join("bin"),
+        downloads: root.join("videos"),
+    };
+    let db = Db::open(&paths.db)?;
+    let rt = tokio::runtime::Runtime::new()?;
+    let extractor = Extractor::default();
+    let m = rt.block_on(extractor.resolve(&paths, "jNQXAC9IVRw", "", false))?;
+    for music in [true, false] {
+        crate::player::check_stream(&m, music)?;
+    }
+    let (video, audio) = m.pick(480, |_| Some(true))?;
+    ensure!(video.audio || audio.is_some(), "Falta el audio");
+    if m.formats.iter().any(|f| f.mime == "video/avc") {
+        let (legacy, _) = m.pick(480, |mime| (mime == "video/avc").then_some(false))?;
+        ensure!(
+            legacy.mime == "video/avc",
+            "Se eligió un códec no instalado"
+        );
+    }
+    ensure!(m.pick(480, |_| None).is_err());
+    let sound = m.audio_track()?;
+    ensure!(
+        sound.audio && (!m.formats.iter().any(|f| f.audio && !f.video) || !sound.video),
+        "Modo música eligió video aunque existía una pista de audio"
+    );
+    let queue = downloads::Queue::new(paths.clone(), Default::default(), &rt)?;
+    queue.add(&db, &m.card, "480p", &paths.downloads, None)?;
+    let file = rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(150), async {
+            loop {
+                let j = downloads::rows(&db)?.pop().context("Descarga ausente")?;
+                ensure!(j.state != "error", "{}", j.error);
+                if j.state == "done" {
+                    return j.file.context("Descarga sin archivo");
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        })
+        .await?
+    })?;
+    let decoded = std::process::Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-i",
+            &file,
+            "-t",
+            "1",
+            "-f",
+            "null",
+            "-",
+        ])
+        .status()?;
+    ensure!(
+        decoded.success(),
+        "El archivo no se pudo decodificar sin red"
+    );
+    println!(
+        "{}: {} calidades, {} idiomas, archivo decodificado sin protocolos de red",
+        m.card.title,
+        m.heights().len(),
+        m.subs.len()
+    );
+    Ok(())
+}

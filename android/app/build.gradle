@@ -1,0 +1,38 @@
+plugins { id 'com.android.application' version '8.9.2' }
+def selectedAbis = (project.findProperty('abis') ?: 'arm64-v8a,armeabi-v7a,x86_64').split(',')
+android {
+    namespace 'org.escritorio.yt'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'org.escritorio.yt'
+        minSdk 26
+        targetSdk 35
+        versionCode (project.findProperty('appCode') ?: '1000').toInteger()
+        versionName (project.findProperty('appVersion') ?: '0.1.0')
+    }
+    signingConfigs {
+        if (System.getenv('YT_KEYSTORE')) {
+            distribution {
+                storeFile file(System.getenv('YT_KEYSTORE'))
+                storePassword System.getenv('YT_KEY_PASSWORD')
+                keyAlias 'yt-escritorio'
+                keyPassword System.getenv('YT_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (signingConfigs.findByName('distribution')) signingConfig signingConfigs.distribution
+        }
+    }
+    splits { abi { enable true; reset(); include(*selectedAbis); universalApk false } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    packaging { jniLibs { useLegacyPackaging true } }
+}
+dependencies {
+    implementation 'androidx.media3:media3-exoplayer:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
+    implementation 'androidx.media3:media3-ui:1.5.1'
+    implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
+    implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
+}

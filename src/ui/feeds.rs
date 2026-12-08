@@ -1,0 +1,538 @@
+use super::{widgets, *};
+use crate::data::Channel;
+use egui_extras::{Size, StripBuilder};
+pub fn view(a: &mut App, ui: &mut Ui) {
+    if a.route == Route::Home {
+        ScrollArea::horizontal()
+            .id_salt("chips")
+            .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let choices = if a.page.chips.is_empty() {
+                        [
+                            "Música",
+                            "En vivo",
+                            "Videojuegos",
+                            "Podcasts",
+                            "Noticias",
+                            "Deportes",
+                            "Cocina",
+                            "Tecnología",
+                        ]
+                        .into_iter()
+                        .map(|n| (n.into(), String::new()))
+                        .collect()
+                    } else {
+                        a.page.chips.clone()
+                    };
+                    if chip(
+                        ui,
+                        if a.settings.lang == "en" {
+                            "All"
+                        } else {
+                            "Todos"
+                        },
+                        a.chip.is_empty(),
+                    )
+                    .clicked()
+                    {
+                        a.category("", "");
+                    }
+                    for (name, t) in choices {
+                        if chip(ui, &name, a.chip == name).clicked() {
+                            a.category(&name, &t);
+                        }
+                    }
+                });
+            });
+        ui.add_space(12.);
+    }
+    let mut scroll = ScrollArea::vertical()
+        .id_salt(("feed", a.epoch))
+        .auto_shrink([false, false]);
+    if a.needs_scroll {
+        scroll = scroll.vertical_scroll_offset(0.);
+        a.needs_scroll = false;
+    }
+    scroll.show(ui, |ui| {
+        match a.route.clone() {
+            Route::Home => {
+                let partial: Vec<_> = a
+                    .history
+                    .iter()
+                    .filter(|h| h.pos > 2. && h.pos < h.duration - 2.)
+                    .take(16)
+                    .cloned()
+                    .collect();
+                if !partial.is_empty() {
+                    ui.heading("Continuar viendo");
+                    ui.add_space(5.);
+                    ScrollArea::horizontal()
+                        .id_salt("continuar")
+                        .show(ui, |ui| {
+                            ui.horizontal_top(|ui| {
+                                for h in partial {
+                                    ui.allocate_ui_with_layout(
+                                        vec2(204., 166.),
+                                        Layout::top_down(Align::Min),
+                                        |ui| {
+                                            if card(
+                                                ui,
+                                                &mut a.images,
+                                                &h.card,
+                                                204.,
+                                                (h.pos / h.duration) as f32,
+                                            ) {
+                                                a.open(h.card);
+                                            }
+                                        },
+                                    );
+                                }
+                            });
+                        });
+                    ui.add_space(14.);
+                }
+                if !a.page.note.is_empty() {
+                    ui.heading(if a.page.title.is_empty() {
+                        "Explorar"
+                    } else {
+                        &a.page.title
+                    });
+                    small(ui, &a.page.note);
+                    ui.add_space(8.);
+                }
+            }
+            Route::Search(q, _) => {
+                ui.horizontal(|ui| {
+                    ui.heading(format!("Resultados para «{q}»"));
+                    if pill(
+                        ui,
+                        format!("{}  Filtros", ic::SLIDERS_HORIZONTAL),
+                        a.show_filters,
+                    )
+                    .clicked()
+                    {
+                        a.show_filters = !a.show_filters;
+                    }
+                });
+                if a.show_filters {
+                    filters(a, ui);
+                }
+                ui.add_space(9.);
+            }
+            Route::Channel(id, tab) => {
+                if let Some(c) = a.page.channel.clone() {
+                    if !c.banner.is_empty() {
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), (ui.available_width() / 6.).min(158.)),
+                            Sense::hover(),
+                        );
+                        image_at(ui, &mut a.images, &c.banner, r, 12);
+                        ui.add_space(6.);
+                    }
+                    ui.horizontal(|ui| {
+                        avatar(ui, &mut a.images, &c.avatar, &c.name, 72.);
+                        ui.vertical(|ui| {
+                            ui.heading(&c.name);
+                            small(ui, &format!("{}   {}", c.handle, c.subscribers));
+                            subscribe(a, ui, &c);
+                        });
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        for (key, label) in [
+                            ("videos", "Videos"),
+                            ("shorts", "Shorts"),
+                            ("streams", "En vivo"),
+                            ("playlists", "Playlists"),
+                            ("about", "Acerca de"),
+                        ] {
+                            if ui.selectable_label(key == tab, label).clicked() {
+                                a.navigate(Route::Channel(id.clone(), key.into()));
+                            }
+                        }
+                    });
+                    ui.separator();
+                    if tab == "about" {
+                        ui.label(&c.description);
+                        return;
+                    }
+                }
+            }
+            Route::Subscriptions => {
+                ui.heading("Suscripciones");
+                ui.horizontal(|ui| {
+                    if chip(ui, "En este equipo", !a.remote_subs).clicked() {
+                        a.remote_subs = false;
+                        a.reload();
+                    }
+                    if a.api.account.web() && chip(ui, "Cuenta de YouTube", a.remote_subs).clicked()
+                    {
+                        a.remote_subs = true;
+                        a.reload();
+                    }
+                });
+                if !a.page.note.is_empty() {
+                    small(ui, &a.page.note);
+                }
+                ui.add_space(8.);
+            }
+            Route::History => {
+                ui.horizontal(|ui| {
+                    ui.heading("Historial");
+                    if !a.history.is_empty() && pill(ui, "Borrar historial", false).clicked() {
+                        a.dialog = Dialog::ClearHistory;
+                    }
+                    if a.api.account.web() && pill(ui, "Historial de YouTube", false).clicked() {
+                        let api = a.api.clone();
+                        a.fetch(async move { api.feed("history").await }, false);
+                    }
+                });
+                ui.add_space(8.);
+            }
+            Route::List(id) => {
+                let name = a
+                    .lists
+                    .iter()
+                    .find(|l| l.id == id)
+                    .map(|l| l.name.as_str())
+                    .unwrap_or("Playlist");
+                ui.heading(name);
+                list_controls(a, ui);
+            }
+            Route::RemoteList(_) => {
+                ui.heading(if a.page.title.is_empty() {
+                    "Playlist"
+                } else {
+                    &a.page.title
+                });
+                list_controls(a, ui);
+            }
+            Route::Notifications => {
+                ui.heading("Notificaciones");
+                ui.add_space(8.);
+            }
+            _ => {}
+        }
+        if !a.page.items.is_empty() {
+            if matches!(
+                a.route,
+                Route::Home | Route::Channel(..) | Route::Subscriptions
+            ) {
+                grid(a, ui);
+            } else {
+                rows(a, ui);
+            }
+        }
+        page_status(a, ui);
+        if !a.page.next.is_empty() && !a.page_busy && a.page_error.is_empty() {
+            let more = ui.button("Cargar más");
+            if more.clicked() || ui.is_rect_visible(more.rect) {
+                a.more();
+            }
+        }
+    });
+}
+pub fn page_status(a: &mut App, ui: &mut Ui) {
+    if !a.page_error.is_empty() {
+        let offline = [
+            "connect",
+            "dns",
+            "timed out",
+            "network",
+            "lookup",
+            "error sending request",
+        ]
+        .iter()
+        .any(|s| a.page_error.to_lowercase().contains(s));
+        empty(
+            ui,
+            if offline {
+                ic::WIFI_SLASH
+            } else {
+                ic::WARNING_CIRCLE
+            },
+            if offline {
+                "Sin conexión"
+            } else {
+                "No se pudo cargar esta vista"
+            },
+            &a.page_error,
+        );
+        ui.vertical_centered(|ui| {
+            if pill(ui, "Reintentar", false).clicked() {
+                if a.page.items.is_empty() {
+                    a.reload();
+                } else {
+                    a.more();
+                }
+            }
+            if offline && ui.link("Ver mis descargas").clicked() {
+                a.navigate(Route::Downloads);
+            }
+        });
+    } else if a.page_busy {
+        if a.page.items.is_empty() {
+            skeleton(ui);
+        } else {
+            ui.spinner();
+        }
+    } else if a.page.items.is_empty() {
+        let (t, d) = match a.route {
+            Route::History => (
+                "Todavía no viste videos",
+                "Los videos que mires aparecen acá con su progreso.",
+            ),
+            Route::Subscriptions => (
+                "Tus canales, en orden cronológico",
+                "Suscribite desde un video o importá tus canales en Ajustes.",
+            ),
+            Route::Notifications => (
+                "No hay notificaciones",
+                "Las novedades de tu cuenta aparecen acá.",
+            ),
+            Route::List(_) | Route::RemoteList(_) => (
+                "Esta playlist está vacía",
+                "Guardá videos desde el botón Guardar.",
+            ),
+            _ => (
+                "No hay resultados",
+                "Probá otra búsqueda o cambiá los filtros.",
+            ),
+        };
+        empty(ui, ic::VIDEO, t, d);
+    }
+}
+fn grid(a: &mut App, ui: &mut Ui) {
+    let mut open = None;
+    video_grid(ui, a.page.items.len(), |ui, index, width| {
+        let card = &a.page.items[index];
+        if widgets::card(
+            ui,
+            &mut a.images,
+            card,
+            width,
+            progress(&a.history, &card.id),
+        ) {
+            open = Some(card.clone());
+        }
+    });
+    if let Some(card) = open {
+        a.open(card);
+    }
+}
+fn video_grid(ui: &mut Ui, items: usize, mut cell: impl FnMut(&mut Ui, usize, f32)) {
+    let width = ui.available_width();
+    let cols = ((width + 16.) / 265.).floor().clamp(1., 5.) as usize;
+    let w = (width - (cols - 1) as f32 * 16.) / cols as f32;
+    let h = w * 9. / 16. + 88.;
+    ui.spacing_mut().item_spacing.x = 16.;
+    for start in (0..items).step_by(cols) {
+        let (rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            continue;
+        }
+        let mut row = ui.new_child(
+            UiBuilder::new()
+                .id_salt(("fila-videos", start))
+                .max_rect(rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        StripBuilder::new(&mut row)
+            .clip(true)
+            .sizes(Size::exact(w), cols)
+            .horizontal(|mut strip| {
+                for i in start..start + cols {
+                    strip.cell(|ui| {
+                        if i < items {
+                            cell(ui, i, w);
+                        }
+                    });
+                }
+            });
+    }
+}
+fn rows(a: &mut App, ui: &mut Ui) {
+    let w = (ui.available_width() * 0.38).clamp(120., 350.);
+    let mut open = None;
+    let mut remove = None;
+    let mut save = None;
+    for c in &a.page.items {
+        let size = vec2(ui.available_width(), w * 9. / 16. + 7.);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            continue;
+        }
+        let mut entry = ui.new_child(
+            UiBuilder::new()
+                .id_salt((&c.id, c.kind))
+                .max_rect(rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        entry.shrink_clip_rect(rect);
+        entry.horizontal_top(|ui| {
+            let width = ui.available_width() - 42.;
+            ui.allocate_ui_with_layout(
+                vec2(width, w * 9. / 16.),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    if row(ui, &mut a.images, c, w, progress(&a.history, &c.id)) {
+                        open = Some(c.clone());
+                    }
+                },
+            );
+            if matches!(a.route, Route::History | Route::List(_)) {
+                if icon(ui, ic::X, "Quitar").clicked() {
+                    remove = Some(c.clone());
+                }
+            } else if matches!(c.kind, Kind::Video | Kind::Short)
+                && icon(ui, ic::BOOKMARK_SIMPLE, "Guardar").clicked()
+            {
+                save = Some(c.clone());
+            }
+        });
+    }
+    if let Some(c) = remove {
+        if let Route::List(id) = a.route {
+            if let Some(l) = a.lists.iter().find(|l| l.id == id).cloned() {
+                a.save_item(l, c, false);
+            }
+        } else {
+            let r = a.db.clear_history(Some(&c.id));
+            a.feedback(r);
+            a.reload();
+        }
+    }
+    if let Some(c) = save {
+        a.dialog = Dialog::Save(c);
+    }
+    if let Some(c) = open {
+        a.open(c);
+    }
+}
+fn progress(h: &[History], id: &str) -> f32 {
+    h.iter()
+        .find(|x| x.card.id == id && x.duration > 0.)
+        .map_or(0., |v| (v.pos / v.duration) as f32)
+}
+fn filters(a: &mut App, ui: &mut Ui) {
+    let old = a.filters.clone();
+    ui.horizontal_wrapped(|ui| {
+        for (label, v, options) in [
+            (
+                "Tipo",
+                &mut a.filters.kind,
+                &["Todos", "Video", "Canal", "Playlist", "Película"][..],
+            ),
+            (
+                "Duración",
+                &mut a.filters.duration,
+                &["Todas", "Menos de 4 min", "Más de 20 min", "De 4 a 20 min"],
+            ),
+            (
+                "Fecha",
+                &mut a.filters.date,
+                &[
+                    "Cualquiera",
+                    "Última hora",
+                    "Hoy",
+                    "Esta semana",
+                    "Este mes",
+                    "Este año",
+                ],
+            ),
+            (
+                "Orden",
+                &mut a.filters.order,
+                &["Relevancia", "Fecha", "Vistas", "Calificación"],
+            ),
+        ] {
+            ComboBox::from_label(label)
+                .selected_text(options[(*v as usize).min(options.len() - 1)])
+                .show_ui(ui, |ui| {
+                    for (i, s) in options.iter().enumerate() {
+                        ui.selectable_value(v, i as u8, *s);
+                    }
+                });
+        }
+    });
+    if old != a.filters {
+        a.navigate(Route::Search(a.query.clone(), a.filters.clone()));
+    }
+}
+fn list_controls(a: &mut App, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        if pill(ui, format!("{}  Reproducir", ic::PLAY), false).clicked() {
+            a.start_list(false);
+        }
+        if pill(ui, format!("{}  Aleatorio", ic::SHUFFLE), false).clicked() {
+            a.start_list(true);
+        }
+        ui.checkbox(&mut a.repeat, "Repetir");
+    });
+    ui.add_space(8.);
+}
+pub fn subscribe(a: &mut App, ui: &mut Ui, c: &Channel) {
+    if c.id.is_empty() {
+        return;
+    }
+    let on = c.subscribed || a.db.subscribed(&c.id).unwrap_or(false);
+    ui.horizontal(|ui| {
+        if chip(ui, if on { "Suscrito" } else { "Suscribirse" }, !on).clicked() {
+            a.subscribe(c.clone(), !on);
+        }
+        if on {
+            ui.menu_button(ic::BELL, |ui| {
+                for (mode, s) in [(2, "Todas"), (3, "Personalizadas"), (1, "Ninguna")] {
+                    if ui.button(s).clicked() {
+                        a.bell(c.clone(), mode);
+                        ui.close();
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scroll_does_not_change_row_height_or_feed_extent() {
+        let ctx = Context::default();
+        for width in [1254., 960., 640., 390.] {
+            let mut baseline = None;
+            for offset in [0., 128., 540., 1200., 128., 0.] {
+                let raw = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 700.))),
+                    ..Default::default()
+                };
+                let _ = ctx.run(raw, |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        let mut rows = Vec::new();
+                        let scroll = ScrollArea::vertical()
+                            .id_salt(width as u32)
+                            .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
+                            .vertical_scroll_offset(offset)
+                            .show(ui, |ui| {
+                                video_grid(ui, 77, |col, _, w| {
+                                    let top = col.max_rect().top();
+                                    if rows.last().is_none_or(|(y, _)| *y != top) {
+                                        rows.push((top, w));
+                                    }
+                                });
+                            });
+                        assert!(rows.len() >= 2);
+                        for pair in rows.windows(2) {
+                            let stride = pair[1].0 - pair[0].0;
+                            let metadata = stride - pair[0].1 * 9. / 16.;
+                            assert!((82. ..101.).contains(&metadata), "Fila de {stride} px");
+                        }
+                        let expected = *baseline.get_or_insert(scroll.content_size.y);
+                        assert!((scroll.content_size.y - expected).abs() <= 1.);
+                        assert!((scroll.state.offset.y - offset).abs() <= 1.);
+                    });
+                });
+            }
+        }
+    }
+}

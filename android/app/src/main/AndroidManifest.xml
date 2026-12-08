@@ -1,0 +1,23 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-feature android:name="android.software.picture_in_picture" android:required="false"/>
+    <application android:label="YT Escritorio" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar"
+        android:allowBackup="false" android:extractNativeLibs="true" android:usesCleartextTraffic="false">
+        <activity android:name=".MainActivity" android:exported="true" android:resizeableActivity="true" android:supportsPictureInPicture="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|uiMode"
+            android:launchMode="singleTask" android:windowSoftInputMode="adjustResize">
+            <meta-data android:name="android.app.lib_name" android:value="yt_mobile"/>
+            <meta-data android:name="android.app.func_name" android:value="yt_native_on_create"/>
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+            <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>
+            <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/><data android:mimeType="video/*"/><data android:mimeType="audio/*"/>
+            </intent-filter>
+        </activity>
+        <service android:name=".PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="false" android:stopWithTask="false"/>
+    </application>
+</manifest>

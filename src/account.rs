@@ -1,0 +1,284 @@
+use crate::data::Paths;
+#[cfg(not(target_os = "android"))]
+use crate::resources::ytdlp;
+use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use reqwest::header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderValue};
+use serde_json::{Value, json};
+use sha1::{Digest, Sha1};
+use sha2::Sha256;
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+#[derive(Clone, Default)]
+pub struct Account {
+    cookies: Arc<BTreeMap<String, String>>,
+    pub oauth: Option<Arc<OAuth>>,
+}
+pub struct OAuth {
+    id: String,
+    secret: String,
+    refresh: String,
+    token: tokio::sync::Mutex<(String, std::time::Instant)>,
+}
+impl Account {
+    pub fn active(&self) -> bool {
+        !self.cookies.is_empty() || self.oauth.is_some()
+    }
+    pub fn web(&self) -> bool {
+        !self.cookies.is_empty()
+    }
+    #[cfg(target_os = "android")]
+    pub async fn browser(paths: &Paths, browser: &str) -> Result<Self> {
+        let saved = paths.tools.join("session.txt");
+        if browser == "import" {
+            let chosen = crate::android::document("cookies")
+                .await?
+                .context("No se eligió un archivo")?;
+            let text = tokio::fs::read_to_string(&chosen).await?;
+            let _ = tokio::fs::remove_file(chosen).await;
+            let account = Self::from_cookie_text(&text)?;
+            let mut filtered = String::from("# Netscape HTTP Cookie File\n");
+            for line in text.lines().filter(|s| {
+                matches!(
+                    s.trim_start_matches("#HttpOnly_")
+                        .split('\t')
+                        .next()
+                        .unwrap_or("")
+                        .trim_start_matches('.'),
+                    "youtube.com" | "www.youtube.com"
+                )
+            }) {
+                filtered.push_str(line);
+                filtered.push('\n');
+            }
+            tokio::fs::write(saved, filtered).await?;
+            return Ok(account);
+        }
+        Self::from_cookie_text(&tokio::fs::read_to_string(saved).await?)
+    }
+    #[cfg(not(target_os = "android"))]
+    pub async fn browser(paths: &Paths, browser: &str) -> Result<Self> {
+        ensure!(
+            ["firefox", "chrome", "edge", "brave"].contains(&browser),
+            "Navegador no admitido"
+        );
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("session.txt");
+        let out = tokio::time::timeout(
+            Duration::from_secs(70),
+            ytdlp(paths)?
+                .args(["--cookies-from-browser", browser, "--cookies"])
+                .arg(&file)
+                .args([
+                    "--flat-playlist",
+                    "--playlist-items",
+                    "1",
+                    "--skip-download",
+                    "--quiet",
+                    "https://www.youtube.com/feed/subscriptions",
+                ])
+                .output(),
+        )
+        .await??;
+        ensure!(
+            out.status.success(),
+            "No se pudo abrir la sesión de {browser}. Comprobá el perfil, el llavero y que hayas iniciado sesión en YouTube."
+        );
+        let text = tokio::fs::read_to_string(file).await?;
+        Self::from_cookie_text(&text)
+    }
+    fn from_cookie_text(text: &str) -> Result<Self> {
+        let mut cookies = BTreeMap::new();
+        for line in text.lines() {
+            let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+            let f: Vec<_> = line.splitn(7, '\t').collect();
+            if f.len() == 7
+                && matches!(
+                    f[0].trim_start_matches('.'),
+                    "youtube.com" | "www.youtube.com"
+                )
+                && f[2] == "/"
+            {
+                cookies.insert(f[5].to_owned(), f[6].to_owned());
+            }
+        }
+        ensure!(
+            cookies.contains_key("SAPISID") || cookies.contains_key("__Secure-3PAPISID"),
+            "No hay una sesión de YouTube en ese perfil"
+        );
+        Ok(Self {
+            cookies: Arc::new(cookies),
+            oauth: None,
+        })
+    }
+    pub fn headers(&self) -> Result<HeaderMap> {
+        let mut h = HeaderMap::new();
+        if !self.web() {
+            return Ok(h);
+        }
+        let t = chrono::Utc::now().timestamp();
+        let mut cookie = HeaderValue::from_str(
+            &self
+                .cookies
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("; "),
+        )?;
+        cookie.set_sensitive(true);
+        h.insert(COOKIE, cookie);
+        let mut auth = Vec::new();
+        for (name, prefix) in [
+            ("SAPISID", "SAPISIDHASH"),
+            ("__Secure-1PAPISID", "SAPISID1PHASH"),
+            ("__Secure-3PAPISID", "SAPISID3PHASH"),
+        ] {
+            if let Some(v) = self.cookies.get(name).or_else(|| {
+                (name == "SAPISID")
+                    .then(|| self.cookies.get("__Secure-3PAPISID"))
+                    .flatten()
+            }) {
+                let digest = Sha1::digest(format!("{t} {v} https://www.youtube.com"));
+                auth.push(format!("{prefix} {t}_{digest:x}"));
+            }
+        }
+        let mut val = HeaderValue::from_str(&auth.join(" "))?;
+        val.set_sensitive(true);
+        h.insert(AUTHORIZATION, val);
+        h.insert(
+            "x-origin",
+            HeaderValue::from_static("https://www.youtube.com"),
+        );
+        Ok(h)
+    }
+}
+impl OAuth {
+    pub async fn login(http: &reqwest::Client, id: String, secret: String) -> Result<Account> {
+        ensure!(
+            !id.trim().is_empty(),
+            "Ingresá el ID de cliente de escritorio"
+        );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+        let redirect = format!("http://127.0.0.1:{}/", listener.local_addr()?.port());
+        let verifier = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
+        let state = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 24]>());
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&verifier));
+        let auth = url::Url::parse_with_params(
+            "https://accounts.google.com/o/oauth2/v2/auth",
+            &[
+                ("client_id", id.as_str()),
+                ("redirect_uri", &redirect),
+                ("response_type", "code"),
+                ("scope", "https://www.googleapis.com/auth/youtube.force-ssl"),
+                ("access_type", "offline"),
+                ("prompt", "consent"),
+                ("state", &state),
+                ("code_challenge", &challenge),
+                ("code_challenge_method", "S256"),
+            ],
+        )?;
+        webbrowser::open(auth.as_str())?;
+        let (mut socket, _) =
+            tokio::time::timeout(Duration::from_secs(180), listener.accept()).await??;
+        let mut buf = [0; 8192];
+        let n = tokio::time::timeout(Duration::from_secs(5), socket.read(&mut buf)).await??;
+        let line = std::str::from_utf8(&buf[..n])?
+            .lines()
+            .next()
+            .context("Retorno OAuth vacío")?;
+        let url = url::Url::parse(&redirect)?
+            .join(line.split_whitespace().nth(1).context("Retorno inválido")?)?;
+        let params: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        ensure!(
+            params.get("state") == Some(&state),
+            "Firma de retorno OAuth inválida"
+        );
+        socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nYa pod\xc3\xa9s volver a YT Escritorio.").await?;
+        let code = params.get("code").context("No se autorizó la cuenta")?;
+        let r: Value = http
+            .post("https://oauth2.googleapis.com/token")
+            .form(&[
+                ("client_id", &id),
+                ("client_secret", &secret),
+                ("code", code),
+                ("redirect_uri", &redirect),
+                ("code_verifier", &verifier),
+                ("grant_type", &"authorization_code".into()),
+            ])
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let token = r["access_token"]
+            .as_str()
+            .context("Google no entregó el token")?
+            .to_string();
+        Ok(Account {
+            cookies: Default::default(),
+            oauth: Some(Arc::new(Self {
+                id,
+                secret,
+                refresh: r["refresh_token"].as_str().unwrap_or_default().into(),
+                token: tokio::sync::Mutex::new((token, std::time::Instant::now())),
+            })),
+        })
+    }
+    pub async fn call(
+        &self,
+        http: &reqwest::Client,
+        method: reqwest::Method,
+        path: &str,
+        params: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> Result<Value> {
+        let mut lock = self.token.lock().await;
+        if lock.1.elapsed() > Duration::from_secs(3200) {
+            let r: Value = http
+                .post("https://oauth2.googleapis.com/token")
+                .form(&[
+                    ("client_id", &self.id),
+                    ("client_secret", &self.secret),
+                    ("refresh_token", &self.refresh),
+                    ("grant_type", &"refresh_token".into()),
+                ])
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            *lock = (
+                r["access_token"]
+                    .as_str()
+                    .context("Volvé a iniciar sesión")?
+                    .into(),
+                std::time::Instant::now(),
+            );
+        }
+        let mut req = http
+            .request(
+                method,
+                format!("https://www.googleapis.com/youtube/v3/{path}"),
+            )
+            .bearer_auth(&lock.0)
+            .query(params);
+        drop(lock);
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        let r = req.send().await?;
+        let status = r.status();
+        let text = r.text().await?;
+        let v: Value = serde_json::from_str(&text).unwrap_or(json!(null));
+        if !status.is_success() {
+            bail!(
+                "{}",
+                v.pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or(status.as_str())
+            );
+        }
+        Ok(v)
+    }
+}

@@ -1,0 +1,75 @@
+# YT Escritorio
+
+[Español](README.md) · [Download an APK](https://github.com/njua4551-commits/yt-escritorio/releases/latest) · [Measured performance](#measured-performance)
+
+An unofficial native YouTube client for desktop and Android. Search for videos or Shorts, read comments, listen without decoding video, and download content for offline playback. The interface is drawn in Rust with egui and OpenGL. It does not embed a browser. Local history, subscriptions and playlists work without a Google account.
+
+## Install on Android
+
+1. Download the [ARM64 APK for most phones](https://github.com/njua4551-commits/yt-escritorio/releases/latest/download/YT-Escritorio-arm64-v8a.apk). For a **32-bit Android system**, choose [ARMv7](https://github.com/njua4551-commits/yt-escritorio/releases/latest/download/YT-Escritorio-armeabi-v7a.apk). The [x86_64 APK](https://github.com/njua4551-commits/yt-escritorio/releases/latest/download/YT-Escritorio-x86_64.apk) is for Intel devices and emulators.
+2. Open the `.apk` in Downloads. If Android asks, allow **Install unknown apps** for the app you opened it from. Android 8.0 (API 26) or later is required.
+3. To update, install the next APK from **Releases** over the old one. The releases use the same signing key so your library stays on the device. You do not need a GitHub account, Google Play, a PC or developer tools.
+
+## Screenshots
+
+![Linux home feed with categories, sidebar and real thumbnails](docs/screenshots/desktop-home.jpg)
+
+| Watching on Android | Picture-in-picture over the Android home screen |
+|:--|:--|
+| <img src="docs/screenshots/android-video.png" width="260" alt="A YouTube video playing with the Music button and comments below"> | <img src="docs/screenshots/android-pip.png" width="260" alt="A complete video frame in Android's floating window"> |
+
+## Using the app
+
+- **Find and watch:** type a title or paste a YouTube link. If YouTube offers no recommendations, Home labels the public search selection it uses instead. Continue Watching and your position are stored locally.
+- **Music:** tap **Música** below the player to keep the same position and switch to audio only. When the source offers separate tracks, only audio is fetched. For a combined track, the video decoder stays off. On Android the media notification and lock screen provide playback controls. In video mode, going Home switches to picture-in-picture on supported devices.
+- **Downloads:** choose a resolution, audio format or time range. Pause, resume or retry from the queue. Completed downloads and local files play without resolving a YouTube URL. Android opens existing files through its system picker.
+- **Account:** on desktop, choose which browser session to import. Android uses a user-selected Netscape cookie file because it cannot access another app's browser profile. Account actions require a valid session. Optional YouTube Data API v3 OAuth uses your own Google client credentials. Consent opens in the system browser.
+- **Library:** import subscriptions from FreeTube, NewPipe or Google Takeout. SQLite export includes local playlists, history and positions, not media files, cookies or OAuth tokens.
+- **Keyboard:** `K` or Space plays/pauses, `M` mutes, `F` toggles fullscreen and `Alt`+Left goes back. Navigate Shorts with the wheel, arrows or a vertical swipe.
+
+## Measured performance
+
+Measured the **app process** on an i5-7300HQ with Intel HD 630 graphics, a 1280×800 Wayland output and fresh application profiles. Music and video used the same H.264 1920×1080 / AAC file. Audio was routed to a null output. CPU percentages are relative to **one core**.
+
+| State | Resident memory (RSS) | CPU |
+|---|---:|---:|
+| Home after loading | 130 MiB | 0% |
+| Music mode | 146 MiB | 1% |
+| 1080p video | 214 MiB | 36.5% |
+
+The first Home frame was presented in 0.44 s with the OS file cache intact. With X11 software rendering, Home measured 185 MiB and 1.55 s. On an Android 11 emulator, music continued with the screen asleep (70 MiB PSS, 176 MiB RSS). PSS divides shared pages between processes; RSS does not. These samples exclude transient `yt-dlp` and FFmpeg work and are not RAM limits for every device or stream.
+
+## Build from source
+
+**Desktop:** stable Rust, Python 3.12+, Git, CMake, a C/C++ toolchain, Node.js/npm, FFmpeg and libmpv. Run `python3 scripts/build.py` on the target OS. The first build downloads and verifies the external tools.
+
+| System | Dependencies and output |
+|---|---|
+| Linux | Install libmpv development files, `pkg-config`, OpenGL/EGL, X11/Xext or Wayland and a desktop portal. Building the token provider may require Cairo and Pango. `python3 scripts/build.py --install` creates **YT Escritorio** in the app menu; keep `dist/yt-escritorio/` in place. |
+| macOS | Xcode command-line tools and Homebrew `mpv ffmpeg cmake node`. Output: `dist/YT Escritorio.app` (ad-hoc signed). The target Mac needs Homebrew libmpv and its dependencies. |
+| Windows | Rust MSVC, Visual Studio Build Tools, CMake, FFmpeg and Node on `PATH`. Place the libmpv import library on `LIB` and set `MPV_DLL_DIR` to the DLL directory. Run `py -3 scripts/build.py`; output: `dist/yt-escritorio/`. |
+
+The desktop executable accepts search text, a URL or a local file. `yt-dlp` updates are SHA-256 checked. The integrity provider runs on demand. Desktop voice search uses local Whisper (the model is downloaded on first use); Android uses the system recognizer.
+
+**Android:** JDK 17 or 21, SDK Platform 35, Build Tools 35 and NDK `28.2.13676358`. Set `ANDROID_HOME`. `python3 scripts/android.py` builds both ARM variants; use `--abi x86_64` for an emulator. Locally built test APKs use your development key and cannot update a build signed by someone else.
+
+**Publishing:** [Android APK](.github/workflows/android-release.yml) builds on a `vX.Y.Z` tag matching `Cargo.toml`, verifies signatures and publishes three APKs plus `SHA256SUMS.txt` to Releases. It uses the repository secrets `ANDROID_KEYSTORE_BASE64` (PKCS12 with alias `yt-escritorio`) and `ANDROID_KEY_PASSWORD`. To build the same distribution locally, set `YT_KEYSTORE` and `YT_KEY_PASSWORD` and pass `--release`.
+
+## Verification and limitations
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test --release
+cargo test --release -- --include-ignored --nocapture  # public network integration
+```
+
+- Tested real search and pagination, comments, Shorts, format resolution, video and audio-only playback, offline decoding, persistent progress and scrolling. Android playback was checked against a public stream, with picture-in-picture and screen-off audio also exercised.
+- Executed on Linux and an Android 11 x86_64 emulator. ARM variants are built separately; physical phones, Windows, macOS and authenticated writes were not tested here.
+- YouTube determines available formats, captions, thumbnails, chapters and continuations. It does not publish total dislike counts. Private or restricted videos depend on the account, and internal endpoints can change without notice.
+- Spanish is the primary UI language. English changes the requested YouTube language and main navigation; some controls remain in Spanish.
+- Desktop uses `libmpv2` because the original `mpv` crate expects removed libmpv functions. X11 and Windows use a native child window; Wayland and macOS use the render API. Android uses Media3, native codecs and a media service.
+
+## Source map
+
+`src/app` handles navigation and tasks; `src/ui` draws the views; `src/api` and `src/extract.rs` fetch data and resolve media. `src/player` is the desktop backend and `src/android` connects Rust to `android/app`. `src/downloads.rs` manages the persistent queue. [`migrations/001_library.sql`](migrations/001_library.sql) defines the ten library tables. Packaging and verified resource downloads live in `scripts/`.

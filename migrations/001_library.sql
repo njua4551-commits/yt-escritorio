@@ -1,0 +1,14 @@
+CREATE TABLE channels (id TEXT PRIMARY KEY, name TEXT NOT NULL, avatar TEXT NOT NULL DEFAULT '');
+CREATE TABLE subscriptions (channel_id TEXT PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE, bell TEXT NOT NULL DEFAULT 'personalized');
+CREATE TABLE videos (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE history (video_id TEXT PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE, position REAL NOT NULL, duration REAL NOT NULL, watched INTEGER NOT NULL);
+CREATE INDEX history_recent ON history(watched DESC);
+CREATE TABLE playlists (id INTEGER PRIMARY KEY, name TEXT NOT NULL, system TEXT UNIQUE, remote_id TEXT UNIQUE);
+CREATE TABLE playlist_items (playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE, video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE, position INTEGER NOT NULL, PRIMARY KEY(playlist_id, video_id));
+CREATE INDEX playlist_order ON playlist_items(playlist_id,position);
+CREATE TABLE downloads (id INTEGER PRIMARY KEY, video_id TEXT NOT NULL REFERENCES videos(id), preset TEXT NOT NULL, folder TEXT NOT NULL, start REAL, end REAL, state TEXT NOT NULL, file TEXT, error TEXT NOT NULL DEFAULT '', progress TEXT NOT NULL DEFAULT '{}');
+CREATE INDEX download_queue ON downloads(state,id);
+CREATE TABLE comments_cache (video_id TEXT NOT NULL, sort TEXT NOT NULL, data TEXT NOT NULL, fetched INTEGER NOT NULL, PRIMARY KEY(video_id,sort));
+CREATE TABLE searches (query TEXT PRIMARY KEY COLLATE NOCASE, searched INTEGER NOT NULL);
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO playlists(name,system) VALUES ('Ver más tarde','later'),('Me gusta','liked');

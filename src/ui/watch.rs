@@ -1,0 +1,959 @@
+use super::*;
+use crate::app::Watching;
+pub fn view(a: &mut App, ui: &mut Ui) {
+    if a.watch.is_none() {
+        return;
+    }
+    let width = ui.available_width();
+    let side = width >= 860. && !a.theatre && a.watch.as_ref().is_some_and(|w| w.file.is_none());
+    let rw = if width >= 1160. { 400. } else { 300. };
+    let lw = if side { width - rw - 20. } else { width };
+    ScrollArea::vertical()
+        .id_salt(("watch", a.serial))
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 20.;
+                ui.allocate_ui_with_layout(vec2(lw, 0.), Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(lw);
+                    player(
+                        a,
+                        ui,
+                        vec2(
+                            lw,
+                            if a.settings.music {
+                                156.
+                            } else {
+                                (lw * 9. / 16.)
+                                    .min(ui.ctx().input(|i| i.screen_rect().height() * 0.81))
+                            },
+                        ),
+                    );
+                    details(a, ui);
+                    comments(a, ui);
+                });
+                if side {
+                    ui.allocate_ui_with_layout(vec2(rw, 0.), Layout::top_down(Align::Min), |ui| {
+                        ui.set_width(rw);
+                        related(a, ui);
+                    });
+                }
+            });
+            if !side {
+                related(a, ui);
+            }
+        });
+}
+pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
+    let size = size.max(vec2(1., 1.));
+    let (r, res) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    ui.painter()
+        .rect_filled(r, if a.full || a.pip { 0 } else { 10 }, Color32::BLACK);
+    let Some(w) = &mut a.watch else { return };
+    let short = a.route == Route::Shorts;
+    if res.hovered() && ui.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_pressed()) {
+        w.hover = Instant::now();
+    }
+    let controls = a.settings.music
+        || w.hover.elapsed() < Duration::from_secs(2)
+        || a.player.as_ref().is_none_or(|p| p.paused);
+    let panel = if controls {
+        if size.x < 590. { 65. } else { 74. }
+    } else {
+        0.
+    };
+    let err = w.error.clone();
+    let ready = a.player.as_ref().is_some_and(|p| p.ready);
+    if !err.is_empty() || !ready {
+        if let Some(p) = &mut a.player {
+            p.hide();
+        }
+        let area = Rect::from_center_size(
+            r.center(),
+            vec2((r.width() - 24.).clamp(60., 520.), r.height().min(120.)),
+        );
+        let offline = w.file.is_some();
+        let mut retry = false;
+        {
+            let mut overlay = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(area)
+                    .layout(Layout::top_down(Align::Center)),
+            );
+            let ui = &mut overlay;
+            ui.visuals_mut().override_text_color = Some(Color32::WHITE);
+            if w.finished && err.is_empty() {
+                ui.label("El video terminó");
+                if pill(ui, "Volver a reproducir", false).clicked() {
+                    w.start = 0.;
+                    w.started = false;
+                    w.finished = false;
+                }
+            } else if err.is_empty() {
+                ui.spinner();
+                ui.label(if offline {
+                    "Abriendo archivo…"
+                } else if a.settings.music {
+                    "Preparando el audio…"
+                } else {
+                    "Preparando el video…"
+                });
+            } else {
+                ui.label(RichText::new("No se pudo reproducir").strong());
+                ui.label(&err);
+                retry = ui.button("Reintentar").clicked();
+            }
+        }
+        if retry {
+            if offline {
+                w.error.clear();
+                w.started = false;
+            } else {
+                a.resolve(true);
+            }
+        }
+        return;
+    }
+    let Some(p) = &mut a.player else { return };
+    let movie = if p.native_window() {
+        Rect::from_min_max(
+            r.min,
+            pos2(r.right(), (r.bottom() - panel).max(r.top() + 1.)),
+        )
+    } else {
+        r
+    };
+    if a.settings.music {
+        ui.painter().text(
+            pos2(r.center().x, r.top() + (r.height() - panel) * 0.5),
+            Align2::CENTER_CENTER,
+            format!("{}   Modo música", ic::HEADPHONES),
+            FontId::proportional(20.),
+            Color32::WHITE,
+        );
+    } else if !matches!(a.dialog, Dialog::None) && p.native_window() {
+        p.hide();
+    } else if ui.is_rect_visible(r) {
+        if let Err(e) = p.draw(ui, movie) {
+            w.error = e.to_string();
+        }
+    } else {
+        p.hide();
+    }
+    if res.double_clicked() {
+        a.fullscreen();
+        return;
+    }
+    let over_bar = controls
+        && ui.input(|i| {
+            i.pointer
+                .interact_pos()
+                .is_some_and(|pt| pt.y >= r.bottom() - panel)
+        });
+    if res.clicked() && !over_bar {
+        a.control(|p| p.toggle());
+    }
+    if a.pip && res.drag_started() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+    }
+    if short && res.drag_stopped() {
+        let travel = ui.input(|i| Some(i.pointer.interact_pos()?.y - i.pointer.press_origin()?.y));
+        if let Some(dy) = travel.filter(|v| v.abs() > 32.) {
+            a.short_step(if dy < 0. { 1 } else { -1 });
+            return;
+        }
+    }
+    if !ui.ctx().wants_keyboard_input() && matches!(a.dialog, Dialog::None) {
+        for (key, action) in [
+            (Key::Space, 0),
+            (Key::K, 0),
+            (Key::ArrowLeft, 1),
+            (Key::ArrowRight, 2),
+            (Key::M, 3),
+            (Key::F, 4),
+        ] {
+            if ui.input(|i| !i.modifiers.any() && i.key_pressed(key)) {
+                match action {
+                    0 => a.control(|p| p.toggle()),
+                    1 => a.control(|p| p.seek(p.pos - 5.)),
+                    2 => a.control(|p| p.seek(p.pos + 5.)),
+                    3 => a.control(|p| p.volume(if p.volume > 0. { 0. } else { 100. })),
+                    _ => a.fullscreen(),
+                }
+            }
+        }
+    }
+    if controls {
+        let bar = Rect::from_min_max(pos2(r.left(), r.bottom() - panel), r.max);
+        ui.painter()
+            .rect_filled(bar, 3, Color32::from_black_alpha(207));
+        let pos = bar.min + vec2(10., 3.);
+        let rect = Rect::from_min_max(pos, bar.max - vec2(10., 1.));
+        {
+            let mut overlay = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            let ui = &mut overlay;
+            ui.visuals_mut().override_text_color = Some(Color32::WHITE);
+            ui.spacing_mut().item_spacing = vec2(3., 1.);
+            seek(a, ui);
+            ui.horizontal(|ui| {
+                let Some(p) = &a.player else { return };
+                let (paused, volume, now, total) = (p.paused, p.volume, p.pos, p.duration);
+                if icon(
+                    ui,
+                    if paused { ic::PLAY } else { ic::PAUSE },
+                    "Reproducir / Pausar (K)",
+                )
+                .clicked()
+                {
+                    a.control(|p| p.toggle());
+                }
+                if size.x >= 340.
+                    && icon(
+                        ui,
+                        if volume <= 0. {
+                            ic::SPEAKER_SLASH
+                        } else {
+                            ic::SPEAKER_HIGH
+                        },
+                        "Silenciar (M)",
+                    )
+                    .clicked()
+                {
+                    a.control(|p| p.volume(if volume > 0. { 0. } else { 100. }));
+                }
+                if size.x >= 590. {
+                    let mut vol = volume;
+                    ui.spacing_mut().slider_width = 55.;
+                    if ui
+                        .add(Slider::new(&mut vol, 0.0..=100.).show_value(false))
+                        .on_hover_text("Volumen")
+                        .changed()
+                    {
+                        a.control(|p| p.volume(vol));
+                    }
+                }
+                if a.watch.as_ref().is_some_and(|w| w.card.live) {
+                    ui.colored_label(Color32::LIGHT_RED, "● EN VIVO");
+                } else if size.x >= 310. {
+                    ui.label(RichText::new(format!("{} / {}", clock(now), clock(total))).size(12.));
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if icon(
+                        ui,
+                        if a.full {
+                            ic::CORNERS_IN
+                        } else {
+                            ic::CORNERS_OUT
+                        },
+                        "Pantalla completa (F)",
+                    )
+                    .clicked()
+                    {
+                        a.fullscreen();
+                    }
+                    if !short
+                        && !a.settings.music
+                        && icon(ui, ic::PICTURE_IN_PICTURE, "Ventana flotante").clicked()
+                    {
+                        a.toggle_pip();
+                    }
+                    if size.x > 520.
+                        && !short
+                        && !a.pip
+                        && icon(ui, ic::RECTANGLE, "Modo teatro").clicked()
+                    {
+                        a.theatre = !a.theatre;
+                    }
+                    ui.menu_button(RichText::new(ic::GEAR).size(20.), |ui| {
+                        ui.visuals_mut().override_text_color = None;
+                        player_menu(a, ui);
+                    })
+                    .response
+                    .on_hover_text("Calidad y velocidad");
+                    if size.x > 450.
+                        && !a.settings.music
+                        && a.watch
+                            .as_ref()
+                            .is_some_and(|w| w.media.as_ref().is_some_and(|m| !m.subs.is_empty()))
+                    {
+                        ui.menu_button(RichText::new(ic::CLOSED_CAPTIONING).size(21.), |ui| {
+                            ui.visuals_mut().override_text_color = None;
+                            captions(a, ui);
+                        })
+                        .response
+                        .on_hover_text("Subtítulos");
+                    }
+                });
+            });
+        }
+    }
+}
+fn seek(a: &mut App, ui: &mut Ui) {
+    let Some(p) = &a.player else { return };
+    let (total, now) = (p.duration, p.pos);
+    let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 17.), Sense::click_and_drag());
+    let y = r.center().y;
+    let track = Rect::from_min_max(pos2(r.left(), y - 1.7), pos2(r.right(), y + 1.7));
+    ui.painter().rect_filled(track, 1, Color32::from_gray(110));
+    if total <= 0. {
+        return;
+    }
+    let x = r.left() + r.width() * (now / total).clamp(0., 1.) as f32;
+    ui.painter().rect_filled(
+        Rect::from_min_max(track.min, pos2(x, track.bottom())),
+        1,
+        style::RED,
+    );
+    if let Some(m) = a.watch.as_ref().and_then(|w| w.media.as_ref()) {
+        for (start, _) in &m.chapters {
+            let x = r.left() + r.width() * (*start / total) as f32;
+            ui.painter()
+                .vline(x, track.y_range(), Stroke::new(2_f32, Color32::BLACK));
+        }
+    }
+    if res.hovered() || res.dragged() {
+        ui.painter().circle_filled(pos2(x, y), 5., style::RED);
+        if let Some(pt) = ui.input(|i| i.pointer.interact_pos()) {
+            let t = f64::from(((pt.x - r.left()) / r.width()).clamp(0., 1.)) * total;
+            if res.clicked() || res.dragged() {
+                a.control(|p| p.seek(t));
+            }
+            res.on_hover_ui_at_pointer(|ui| {
+                if let Some(b) = a
+                    .watch
+                    .as_ref()
+                    .and_then(|w| w.media.as_ref())
+                    .and_then(|m| m.board.as_ref())
+                {
+                    let frame = (t / b.interval) as u32;
+                    let per = b.rows.saturating_mul(b.cols).max(1);
+                    if let Some(url) = b.sheets.get((frame / per) as usize)
+                        && let Some(id) = a.images.get(url, ui.ctx())
+                    {
+                        let idx = frame % per;
+                        let uv = Rect::from_min_size(
+                            pos2(
+                                (idx % b.cols) as f32 / b.cols as f32,
+                                (idx / b.cols) as f32 / b.rows as f32,
+                            ),
+                            vec2(1. / b.cols as f32, 1. / b.rows as f32),
+                        );
+                        ui.add(Image::new(id).fit_to_exact_size(vec2(144., 81.)).uv(uv));
+                    }
+                }
+                ui.label(clock(t));
+            });
+        }
+    }
+}
+fn captions(a: &mut App, ui: &mut Ui) {
+    let Some(w) = &a.watch else { return };
+    let selected = w.caption.clone();
+    let langs = w.media.as_ref().map(|m| m.subs.clone()).unwrap_or_default();
+    if langs.is_empty() {
+        ui.label("Sin pistas de subtítulos disponibles");
+        return;
+    }
+    let mut choose = None;
+    ScrollArea::vertical().max_height(250.).show(ui, |ui| {
+        if ui
+            .selectable_label(selected.is_empty(), "Desactivados")
+            .clicked()
+        {
+            choose = Some((String::new(), None));
+        }
+        for (k, u) in langs {
+            if ui.selectable_label(k == selected, &k).clicked() {
+                choose = Some((k, Some(u)));
+            }
+        }
+    });
+    if let Some((lang, url)) = choose {
+        a.control(|p| p.caption(url.as_deref()));
+        if let Some(w) = &mut a.watch {
+            w.caption = lang;
+        }
+        ui.close();
+    }
+}
+fn player_menu(a: &mut App, ui: &mut Ui) {
+    if ui
+        .selectable_label(a.settings.music, "Modo música · Solo audio")
+        .clicked()
+    {
+        a.music_mode();
+        ui.close();
+    }
+    if !a.settings.music {
+        ui.menu_button("Calidad", |ui| {
+            let Some(w) = &a.watch else { return };
+            let q = w.quality;
+            let hs = w.media.as_ref().map(|m| m.heights()).unwrap_or_default();
+            if hs.is_empty() {
+                ui.label("Calidad del archivo original");
+            } else {
+                for h in std::iter::once(0).chain(hs) {
+                    let label = if h == 0 {
+                        "Automática".into()
+                    } else {
+                        format!("{h}p")
+                    };
+                    if ui.selectable_label(q == h, label).clicked() {
+                        a.quality(h);
+                        ui.close();
+                    }
+                }
+            }
+        });
+    }
+    ui.menu_button("Velocidad", |ui| {
+        for s in [0.25, 0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.] {
+            if ui
+                .selectable_label(a.settings.speed == s, format!("{s}×"))
+                .clicked()
+            {
+                a.settings.speed = s;
+                a.control(|p| p.speed(s));
+                a.persist();
+                ui.close();
+            }
+        }
+    });
+    if !a.settings.music
+        && a.watch
+            .as_ref()
+            .is_some_and(|w| w.media.as_ref().is_some_and(|m| !m.subs.is_empty()))
+    {
+        ui.menu_button("Subtítulos", |ui| captions(a, ui));
+    }
+    let chapters = a
+        .watch
+        .as_ref()
+        .and_then(|w| w.media.as_ref())
+        .map(|m| m.chapters.clone())
+        .unwrap_or_default();
+    if !chapters.is_empty() {
+        ui.menu_button("Capítulos", |ui| {
+            for (t, s) in chapters {
+                if ui.button(format!("{}  {s}", clock(t))).clicked() {
+                    a.control(|p| p.seek(t));
+                    ui.close();
+                }
+            }
+        });
+    }
+}
+fn owner(w: &Watching) -> Channel {
+    let mut c = w.info.owner.clone();
+    if c.id.is_empty() {
+        c.id = w.card.channel_id.clone();
+    }
+    if c.name.is_empty() {
+        c.name = w.card.channel.clone();
+    }
+    c
+}
+fn details(a: &mut App, ui: &mut Ui) {
+    let Some(w) = &a.watch else { return };
+    let c = w.card.clone();
+    let info = w.info.clone();
+    let channel = owner(w);
+    let offline = w.file.is_some();
+    let desc = if info.description.is_empty() {
+        w.media
+            .as_ref()
+            .map(|m| m.description.clone())
+            .unwrap_or_default()
+    } else {
+        info.description.clone()
+    };
+    let likes = if info.likes.is_empty() {
+        w.media
+            .as_ref()
+            .map(|m| m.likes.clone())
+            .unwrap_or_default()
+    } else {
+        info.likes.clone()
+    };
+    ui.add_space(5.);
+    ui.heading(if info.title.is_empty() {
+        &c.title
+    } else {
+        &info.title
+    });
+    if !w.info_error.is_empty() {
+        small(ui, &w.info_error.clone());
+        if ui.link("Volver a cargar información").clicked() {
+            a.watch_info();
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        if !channel.name.is_empty() {
+            avatar(ui, &mut a.images, &channel.avatar, &channel.name, 40.);
+            ui.vertical(|ui| {
+                if ui
+                    .add(Button::new(RichText::new(&channel.name).strong()).frame(false))
+                    .clicked()
+                    && !channel.id.is_empty()
+                {
+                    a.navigate(Route::Channel(channel.id.clone(), "videos".into()));
+                }
+                if !channel.subscribers.is_empty() {
+                    small(ui, &channel.subscribers);
+                }
+            });
+        }
+        if !offline {
+            feeds::subscribe(a, ui, &channel);
+        }
+        if pill(ui, format!("{}  Música", ic::HEADPHONES), a.settings.music)
+            .on_hover_text("Alternar entre video y solo audio")
+            .clicked()
+        {
+            a.music_mode();
+        }
+        if !offline
+            && pill(
+                ui,
+                format!(
+                    "{}  {}",
+                    ic::THUMBS_UP,
+                    if likes.is_empty() { "Me gusta" } else { &likes }
+                ),
+                info.rating.eq_ignore_ascii_case("like"),
+            )
+            .clicked()
+        {
+            a.rate("like");
+        }
+        if !offline
+            && pill(
+                ui,
+                ic::THUMBS_DOWN,
+                info.rating.eq_ignore_ascii_case("dislike"),
+            )
+            .on_hover_text("No me gusta · YouTube no publica este contador")
+            .clicked()
+        {
+            a.rate("dislike");
+        }
+        if !c.id.starts_with("local-")
+            && pill(ui, format!("{}  Compartir", ic::SHARE_FAT), false).clicked()
+        {
+            ui.ctx().copy_text(c.link());
+            a.message("Enlace copiado");
+        }
+        if pill(ui, format!("{}  Guardar", ic::BOOKMARK_SIMPLE), false).clicked() {
+            a.dialog = Dialog::Save(c.clone());
+        }
+        if !offline && pill(ui, format!("{}  Descargar", ic::DOWNLOAD_SIMPLE), false).clicked() {
+            a.dialog = Dialog::Download(c.clone());
+        }
+        if !offline {
+            ui.menu_button(ic::DOTS_THREE, |ui| {
+                if ui.button("Reportar video").clicked() {
+                    a.report_dialog(c.id.clone());
+                    ui.close();
+                }
+            });
+        }
+    });
+    if desc.is_empty()
+        && info.views.is_empty()
+        && c.views.is_empty()
+        && info.date.is_empty()
+        && c.date.is_empty()
+    {
+        return;
+    }
+    ui.add_space(5.);
+    Frame::NONE
+        .fill(style::surface(ui))
+        .corner_radius(12)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_min_width((ui.available_width() - 1.).max(1.));
+            ui.label(
+                RichText::new(format!(
+                    "{}   {}",
+                    if info.views.is_empty() {
+                        &c.views
+                    } else {
+                        &info.views
+                    },
+                    if info.date.is_empty() {
+                        &c.date
+                    } else {
+                        &info.date
+                    }
+                ))
+                .strong(),
+            );
+            if let Some(w) = &mut a.watch
+                && !desc.is_empty()
+            {
+                if w.desc {
+                    text_links(a, ui, &desc);
+                } else {
+                    ui.add(
+                        Label::new(desc.lines().take(2).collect::<Vec<_>>().join(" ")).truncate(),
+                    );
+                }
+                if ui
+                    .link(if a.watch.as_ref().is_some_and(|w| w.desc) {
+                        "Mostrar menos"
+                    } else {
+                        "Mostrar más"
+                    })
+                    .clicked()
+                    && let Some(w) = &mut a.watch
+                {
+                    w.desc = !w.desc;
+                }
+            }
+        });
+}
+fn text_links(a: &mut App, ui: &mut Ui, s: &str) {
+    for line in s.lines() {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.;
+            for word in line.split_whitespace() {
+                if word.starts_with("https://") || word.starts_with("http://") {
+                    if ui.link(word).clicked() {
+                        if let Some(c) = video_link(word) {
+                            a.open(c);
+                        } else {
+                            ui.ctx().copy_text(word.into());
+                            a.message("Enlace externo copiado");
+                        }
+                    }
+                } else if let Some(t) = timecode(word) {
+                    if ui.link(word).clicked() {
+                        a.control(|p| p.seek(t));
+                    }
+                } else {
+                    ui.label(word);
+                }
+            }
+        });
+    }
+}
+fn related(a: &mut App, ui: &mut Ui) {
+    let Some(w) = &a.watch else { return };
+    if w.file.is_some() {
+        return;
+    }
+    let items = w.info.related.items.clone();
+    let t = w.info.related.next.clone();
+    ui.horizontal(|ui| {
+        ui.heading("Relacionados");
+        if ui.checkbox(&mut a.settings.autoplay, "Autoplay").changed() {
+            a.persist();
+        }
+    });
+    ui.add_space(6.);
+    let width = (ui.available_width() * 0.44).clamp(118., 174.);
+    for c in items {
+        if row(ui, &mut a.images, &c, width, 0.) {
+            a.open(c);
+            return;
+        }
+    }
+    if !t.is_empty() && ui.button("Más relacionados").clicked() {
+        let (api, serial) = (a.api.clone(), a.serial);
+        a.task(async move { api.more("next", &t).await }, move |a, r| {
+            if a.serial == serial {
+                match r {
+                    Ok(p) => {
+                        if let Some(w) = &mut a.watch {
+                            w.info.related.items.extend(p.items);
+                            w.info.related.next = p.next;
+                        }
+                    }
+                    Err(e) => a.message(e),
+                }
+            }
+        });
+    }
+}
+fn comments(a: &mut App, ui: &mut Ui) {
+    let Some(w) = &mut a.watch else { return };
+    if w.file.is_some() {
+        return;
+    }
+    ui.add_space(14.);
+    let sorts = w.comments.data.sorts.clone();
+    let mut select = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.heading("Comentarios");
+        if !sorts.is_empty() {
+            ui.menu_button(format!("{}  Ordenar por", ic::LIST), |ui| {
+                for (label, t) in sorts {
+                    if ui.button(&label).clicked() {
+                        select = Some((label, t));
+                        ui.close();
+                    }
+                }
+            });
+        }
+    });
+    if let Some((label, t)) = select {
+        w.sort = label;
+        a.load_comments(t, None, false);
+        return;
+    }
+    if !a.api.account.active() {
+        if ui.link("Iniciar sesión para comentar").clicked() {
+            a.dialog = Dialog::Session;
+        }
+    } else {
+        if let Some(c) = &w.replying {
+            ui.label(format!("Respuesta a {}", c.author));
+        }
+        ui.add(
+            TextEdit::multiline(&mut w.draft)
+                .hint_text("Agregá un comentario…")
+                .desired_rows(2)
+                .desired_width(f32::INFINITY),
+        );
+        let can_post = !w.posting && !w.draft.trim().is_empty();
+        ui.horizontal(|ui| {
+            if ui.add_enabled(can_post, Button::new("Publicar")).clicked() {
+                a.post_comment();
+            }
+            if a.watch.as_ref().is_some_and(|w| w.replying.is_some())
+                && ui.button("Cancelar respuesta").clicked()
+                && let Some(w) = &mut a.watch
+            {
+                w.replying = None;
+            }
+        });
+    }
+    let Some(w) = &a.watch else { return };
+    if w.posting {
+        ui.label(format!("{}  ·  Enviando…", w.pending_text));
+    }
+    let busy = w.comments.busy;
+    let err = w.comments.error.clone();
+    let next = w.comments.data.next.clone();
+    let initial = w.info.comments.clone();
+    let comments = w.comments.data.items.clone();
+    if !err.is_empty() {
+        ui.label(&err);
+        if ui.link("Reintentar comentarios").clicked() {
+            a.load_comments(
+                if next.is_empty() {
+                    initial.clone()
+                } else {
+                    next.clone()
+                },
+                None,
+                !comments.is_empty(),
+            );
+        }
+    }
+    if comments.is_empty() && !busy && err.is_empty() {
+        small(
+            ui,
+            if initial.is_empty() {
+                "Este video no ofrece comentarios disponibles."
+            } else {
+                "Todavía no hay comentarios."
+            },
+        );
+    }
+    for c in comments {
+        comment(a, ui, &c);
+        if !c.replies.is_empty() {
+            let expanded = a.watch.as_ref().is_some_and(|w| w.expanded.contains(&c.id));
+            if ui
+                .link(if expanded {
+                    "Ocultar respuestas"
+                } else {
+                    "Ver respuestas"
+                })
+                .clicked()
+                && let Some(w) = &mut a.watch
+            {
+                if expanded {
+                    w.expanded.remove(&c.id);
+                } else {
+                    w.expanded.insert(c.id.clone());
+                    if !w.replies.contains_key(&c.id) {
+                        a.load_comments(c.replies.clone(), Some(c.id.clone()), false);
+                    }
+                }
+            }
+            if expanded && let Some(t) = a.watch.as_ref().and_then(|w| w.replies.get(&c.id)) {
+                let (rows, more, err, busy) = (
+                    t.data.items.clone(),
+                    t.data.next.clone(),
+                    t.error.clone(),
+                    t.busy,
+                );
+                ui.indent(&c.id, |ui| {
+                    for reply in rows {
+                        comment(a, ui, &reply);
+                    }
+                    if busy {
+                        ui.spinner();
+                    } else if !err.is_empty() {
+                        ui.label(err);
+                        if ui.link("Reintentar respuestas").clicked() {
+                            a.load_comments(c.replies.clone(), Some(c.id.clone()), false);
+                        }
+                    } else if !more.is_empty() && ui.link("Más respuestas").clicked() {
+                        a.load_comments(more, Some(c.id.clone()), true);
+                    }
+                });
+            }
+        }
+        ui.add_space(6.);
+    }
+    if busy {
+        ui.spinner();
+    } else if !next.is_empty() && ui.button("Más comentarios").clicked() {
+        a.load_comments(next, None, true);
+    }
+}
+fn comment(a: &mut App, ui: &mut Ui, c: &Comment) {
+    ui.horizontal_top(|ui| {
+        avatar(ui, &mut a.images, &c.avatar, &c.author, 32.);
+        ui.vertical(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(&c.author);
+                small(ui, &c.date);
+            });
+            let mut job = egui::text::LayoutJob::default();
+            for word in c.text.split_inclusive(char::is_whitespace) {
+                let t = word.trim_end();
+                let mut f = TextFormat {
+                    font_id: FontId::proportional(14.),
+                    color: ui.visuals().text_color(),
+                    ..Default::default()
+                };
+                let marked = t.len() > 2
+                    && ((t.starts_with('*') && t.ends_with('*'))
+                        || (t.starts_with('_') && t.ends_with('_'))
+                        || (t.starts_with('-') && t.ends_with('-')));
+                if marked {
+                    f.italics = t.starts_with('_');
+                    if t.starts_with('-') {
+                        f.strikethrough = Stroke::new(1_f32, f.color);
+                    }
+                    if t.starts_with('*') {
+                        f.font_id.size = 15.;
+                    }
+                    job.append(&t[1..t.len() - 1], 0., f.clone());
+                    job.append(&word[t.len()..], 0., f);
+                } else {
+                    job.append(word, 0., f);
+                }
+            }
+            ui.label(job);
+            ui.horizontal(|ui| {
+                if pill(ui, format!("{} {}", ic::THUMBS_UP, c.likes), c.liked).clicked() {
+                    a.comment_like(c.clone());
+                }
+                if ui.small_button("Responder").clicked() {
+                    if a.api.account.active() {
+                        if let Some(w) = &mut a.watch {
+                            w.replying = Some(c.clone());
+                        }
+                    } else {
+                        a.dialog = Dialog::Session;
+                    }
+                }
+            });
+        });
+    });
+}
+pub fn shorts(a: &mut App, ui: &mut Ui) {
+    if a.watch.is_none() {
+        feeds::page_status(a, ui);
+        return;
+    }
+    let area = ui.available_size();
+    let wide = area.x >= 720.;
+    let panel = a.watch.as_ref().is_some_and(|w| w.short_panel);
+    let h = area.y.max(150.);
+    let pw = (h * 9. / 16.).min((area.x - if wide && panel { 320. } else { 80. }).max(150.));
+    let side = if wide && panel { 285. } else { 0. };
+    let gap = ((area.x - pw - 60. - side) / 2.).max(0.);
+    ui.horizontal_top(|ui| {
+        ui.add_space(gap);
+        player(a, ui, vec2(pw, h));
+        ui.vertical(|ui| {
+            if icon(ui, ic::CARET_UP, "Short anterior").clicked() {
+                a.short_step(-1);
+            }
+            if icon(ui, ic::CARET_DOWN, "Short siguiente").clicked() {
+                a.short_step(1);
+            }
+            if icon(ui, ic::THUMBS_UP, "Me gusta").clicked() {
+                a.rate("like");
+            }
+            if icon(ui, ic::CHAT_CIRCLE, "Detalles y comentarios").clicked()
+                && let Some(w) = &mut a.watch
+            {
+                w.short_panel = !w.short_panel;
+            }
+            if let Some(w) = &a.watch {
+                let c = w.card.clone();
+                if icon(ui, ic::SHARE_FAT, "Compartir").clicked() {
+                    ui.ctx().copy_text(c.link());
+                    a.message("Enlace copiado");
+                }
+                if icon(ui, ic::DOWNLOAD_SIMPLE, "Descargar").clicked() {
+                    a.dialog = Dialog::Download(c);
+                }
+            }
+        });
+        if panel && wide {
+            ui.allocate_ui_with_layout(vec2(side, h), Layout::top_down(Align::Min), |ui| {
+                ScrollArea::vertical().id_salt("short-info").show(ui, |ui| {
+                    details(a, ui);
+                    comments(a, ui);
+                });
+            });
+        }
+    });
+    if panel && !wide {
+        Window::new("Detalles del Short")
+            .id(Id::new("short-panel"))
+            .collapsible(false)
+            .vscroll(true)
+            .show(ui.ctx(), |ui| {
+                if ui.button("Cerrar panel").clicked()
+                    && let Some(w) = &mut a.watch
+                {
+                    w.short_panel = false;
+                }
+                details(a, ui);
+                comments(a, ui);
+            });
+    }
+    if !ui.ctx().wants_keyboard_input() && a.short_move.elapsed() > Duration::from_millis(380) {
+        let dir = ui.input(|i| {
+            let wheel = i.raw_scroll_delta.y;
+            let over = i
+                .pointer
+                .hover_pos()
+                .is_some_and(|p| p.x < ui.min_rect().left() + gap + pw + 65.);
+            if i.key_pressed(Key::ArrowDown) || (over && wheel < -3.) {
+                1
+            } else if i.key_pressed(Key::ArrowUp) || (over && wheel > 3.) {
+                -1
+            } else {
+                0
+            }
+        });
+        if dir != 0 {
+            a.short_step(dir);
+        }
+    }
+}

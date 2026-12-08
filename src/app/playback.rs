@@ -1,0 +1,520 @@
+use super::*;
+use crate::extract::sponsors;
+use eframe::egui::ViewportCommand as V;
+use rusqlite::params;
+impl App {
+    pub fn open_video(&mut self, c: Card, file: Option<String>) {
+        self.trail.push(self.route.clone());
+        self.route = Route::Watch(c.id.clone());
+        self.epoch += 1;
+        self.dialog = Dialog::None;
+        self.search_focus = false;
+        self.needs_scroll = true;
+        self.page_error.clear();
+        self.start_video(c, file);
+    }
+    pub(super) fn start_video(&mut self, mut c: Card, file: Option<String>) {
+        let matching = self.prefetch.take_if(|(id, _)| id == &c.id);
+        self.stop_video();
+        self.prefetch = matching;
+        if let Some(source) = &file {
+            c.local_source = source.clone();
+        }
+        let file = file.or_else(|| (!c.local_source.is_empty()).then(|| c.local_source.clone()));
+        let start = self.db.progress(&c.id).unwrap_or_default();
+        let offline = file.is_some();
+        let id = c.id.clone();
+        self.watch = Some(Watching::new(c, start, &self.settings, file));
+        if offline {
+            return;
+        }
+        self.resolve(false);
+        self.watch_info();
+        let serial = self.serial;
+        if self.settings.sponsor {
+            let (http, cats) = (self.api.http.clone(), self.settings.categories.clone());
+            self.task(
+                async move { sponsors(&http, &id, &cats).await },
+                move |a, r| {
+                    if a.serial == serial {
+                        match r {
+                            Ok(v) => {
+                                if let Some(w) = &mut a.watch {
+                                    w.segments = v;
+                                }
+                            }
+                            Err(e) => a.message(e),
+                        }
+                    }
+                },
+            );
+        }
+    }
+    pub fn watch_info(&mut self) {
+        let Some(w) = &mut self.watch else { return };
+        w.info_error.clear();
+        let (id, api, serial) = (w.card.id.clone(), self.api.clone(), self.serial);
+        self.task(async move { api.watch(&id).await }, move |a, r| {
+            if a.serial != serial {
+                return;
+            }
+            let Some(w) = &mut a.watch else { return };
+            match r {
+                Ok(info) => {
+                    w.info = info;
+                    if !w.info.comments.is_empty() {
+                        let t = w.info.comments.clone();
+                        a.load_comments(t, None, false);
+                    }
+                }
+                Err(e) => w.info_error = e,
+            }
+        });
+    }
+    pub fn resolve(&mut self, force: bool) {
+        let Some(w) = &mut self.watch else { return };
+        if let Some(previous) = self.resolution.take() {
+            previous.abort();
+        }
+        w.error.clear();
+        w.media = None;
+        w.started = false;
+        let (id, p, b, x, serial) = (
+            w.card.id.clone(),
+            self.paths.clone(),
+            self.settings.browser.clone(),
+            self.extractor.clone(),
+            self.serial,
+        );
+        self.resolution = Some(self.task(
+            async move { x.resolve(&p, &id, &b, force).await },
+            move |a, r| {
+                if a.serial == serial
+                    && let Some(w) = &mut a.watch
+                {
+                    match r {
+                        Ok(m) => {
+                            let kind = w.card.kind;
+                            let avatar = w.card.avatar.clone();
+                            w.card = m.card.clone();
+                            w.card.kind = kind;
+                            w.card.avatar = avatar;
+                            w.media = Some(m);
+                            if a.route == Route::Shorts {
+                                a.preload_short();
+                            }
+                        }
+                        Err(e) => w.error = e,
+                    }
+                }
+            },
+        ));
+    }
+    pub fn stop_video(&mut self) {
+        if let Some(task) = self.resolution.take() {
+            task.abort();
+        }
+        if let Some((_, task)) = self.prefetch.take() {
+            task.abort();
+        }
+        self.save_position();
+        self.serial += 1;
+        if let Some(mut p) = self.player.take() {
+            p.hide();
+        }
+        self.watch = None;
+    }
+    fn save_position(&mut self) {
+        if !self.settings.pause_history
+            && let (Some(w), Some(p)) = (&self.watch, &self.player)
+            && (p.ready || p.ended)
+            && p.pos > 0.
+        {
+            let r = self.db.record(
+                &w.card,
+                if p.ended { p.duration } else { p.pos },
+                p.duration,
+            );
+            self.feedback(r);
+        }
+    }
+    pub(super) fn tick_video(&mut self, frame: &mut eframe::Frame) {
+        let Some(w) = &mut self.watch else { return };
+        if !w.started && w.error.is_empty() && (w.media.is_some() || w.file.is_some()) {
+            let result = (|| -> Result<()> {
+                if self.player.is_none() {
+                    self.player = Some(Player::new(
+                        frame,
+                        self.ctx.clone(),
+                        &mut self.video_texture,
+                        self.settings.music,
+                    )?);
+                }
+                if let Some(p) = &mut self.player {
+                    if let Some(f) = &w.file {
+                        #[cfg(not(target_os = "android"))]
+                        p.offline(f, w.start, &self.settings)?;
+                        #[cfg(target_os = "android")]
+                        p.offline_card(f, &w.card, w.start, &self.settings)?;
+                    } else if let Some(m) = &w.media {
+                        let quality = if w.quality != 0 {
+                            w.quality
+                        } else {
+                            let h = self.ctx.input(|i| i.screen_rect().height())
+                                * self.ctx.pixels_per_point();
+                            [360, 480, 720, 1080, 1440, 2160]
+                                .into_iter()
+                                .find(|n| *n as f32 >= h)
+                                .unwrap_or(2160)
+                        };
+                        p.stream(m, quality, w.start, &self.settings)?;
+                    }
+                    p.volume(w.resume_volume)?;
+                    p.set_paused(w.resume_paused)?;
+                }
+                Ok(())
+            })();
+            match result {
+                Ok(()) => {
+                    w.started = true;
+                    w.finished = false;
+                    w.loading_since = Some(Instant::now());
+                    w.hover = Instant::now();
+                }
+                Err(e) => {
+                    w.error = format!("{e:#}");
+                    self.player = None;
+                    return;
+                }
+            }
+        }
+        let Some(p) = &mut self.player else { return };
+        p.tick();
+        if p.forbidden && w.file.is_none() && !w.retried {
+            w.retried = true;
+            w.start = p.pos;
+            self.player = None;
+            self.resolve(true);
+            return;
+        }
+        if let Some(e) = p.error.take() {
+            w.error = e;
+            w.loading_since = None;
+            self.player = None;
+            return;
+        }
+        if p.ready {
+            w.loading_since = None;
+            if self.settings.sponsor
+                && let Some(ix) = w
+                    .segments
+                    .iter()
+                    .position(|(a, b)| p.pos >= *a && p.pos < *b)
+            {
+                let (_, end) = w.segments.remove(ix);
+                if let Err(e) = p.seek(end) {
+                    w.error = e.to_string();
+                }
+            }
+            if w.last_save.elapsed() >= Duration::from_secs(5) {
+                w.last_save = Instant::now();
+                self.save_position();
+            }
+        } else if p.ended {
+            w.finished = true;
+            w.loading_since = None;
+            self.save_position();
+            self.player = None;
+            if self.route == Route::Shorts {
+                self.short_step(1);
+            } else if !self.playing_list.is_empty() {
+                self.next_in_list();
+            } else if self.settings.autoplay
+                && let Some(c) = self
+                    .watch
+                    .as_ref()
+                    .and_then(|w| w.info.related.items.iter().find(|c| c.kind == Kind::Video))
+                    .cloned()
+            {
+                self.open(c);
+            }
+            self.ctx.request_repaint();
+            return;
+        } else if w
+            .loading_since
+            .is_some_and(|t| t.elapsed() > Duration::from_secs(35))
+        {
+            w.error = "El reproductor no recibió el contenido a tiempo. Podés reintentar.".into();
+            w.loading_since = None;
+            self.player = None;
+            return;
+        }
+        self.ctx.request_repaint_after(Duration::from_millis(
+            if self.settings.music || self.player.as_ref().is_some_and(|p| p.paused) {
+                950
+            } else {
+                150
+            },
+        ));
+    }
+    pub fn control(&mut self, f: impl FnOnce(&mut Player) -> Result<()>) {
+        if let Some(p) = &mut self.player {
+            let r = f(p);
+            self.feedback(r);
+        }
+    }
+    pub fn quality(&mut self, q: u32) {
+        if let (Some(w), Some(p)) = (&mut self.watch, &self.player) {
+            w.quality = q;
+            w.start = p.pos;
+            w.resume_volume = p.volume;
+            w.resume_paused = p.paused;
+            w.started = false;
+        }
+    }
+    pub fn music_mode(&mut self) {
+        let on = !self.settings.music;
+        if self.pip {
+            self.toggle_pip();
+        }
+        if let Some(w) = &mut self.watch {
+            if let Some(mut p) = self.player.take() {
+                if p.ready {
+                    w.start = p.pos;
+                }
+                w.resume_volume = p.volume;
+                w.resume_paused = p.paused;
+                p.hide();
+            }
+            w.started = false;
+            w.finished = false;
+            w.error.clear();
+        }
+        self.settings.music = on;
+        self.persist();
+    }
+    pub fn fullscreen(&mut self) {
+        if self.pip {
+            self.toggle_pip();
+        }
+        self.full = !self.full;
+        self.ctx.send_viewport_cmd(V::Fullscreen(self.full));
+    }
+    pub fn toggle_pip(&mut self) {
+        #[cfg(target_os = "android")]
+        {
+            let result = crate::android::call("pip", "");
+            self.feedback(result);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            if self.full {
+                self.full = false;
+                self.ctx.send_viewport_cmd(V::Fullscreen(false));
+            }
+            self.pip = !self.pip;
+            if self.pip {
+                self.prev_size = self.ctx.input(|i| i.screen_rect().size());
+            }
+            let size = if self.pip {
+                egui::vec2(440., 248.)
+            } else {
+                self.prev_size
+            };
+            self.ctx.send_viewport_cmd(V::MinInnerSize(if self.pip {
+                egui::vec2(240., 135.)
+            } else {
+                egui::vec2(640., 420.)
+            }));
+            self.ctx.send_viewport_cmd(V::InnerSize(size));
+            self.ctx.send_viewport_cmd(V::WindowLevel(if self.pip {
+                egui::WindowLevel::AlwaysOnTop
+            } else {
+                egui::WindowLevel::Normal
+            }));
+        }
+    }
+    pub fn short_step(&mut self, dir: isize) {
+        let Some(ix) = self.short_ix.checked_add_signed(dir) else {
+            return;
+        };
+        if let Some(c) = self.page.items.get(ix).cloned() {
+            self.short_ix = ix;
+            self.short_move = Instant::now();
+            self.start_video(c, None);
+        }
+        if ix + 2 >= self.page.items.len() {
+            self.more();
+        }
+    }
+    fn preload_short(&mut self) {
+        if let Some(c) = self.page.items.get(self.short_ix + 1) {
+            let (id, p, b, x) = (
+                c.id.clone(),
+                self.paths.clone(),
+                self.settings.browser.clone(),
+                self.extractor.clone(),
+            );
+            let task = self.rt.spawn(async move {
+                let _ = x.resolve(&p, &id, &b, false).await;
+            });
+            self.prefetch = Some((c.id.clone(), task.abort_handle()));
+        }
+    }
+    pub fn start_list(&mut self, shuffle: bool) {
+        let mut items: Vec<_> = self
+            .page
+            .items
+            .iter()
+            .filter(|c| matches!(c.kind, Kind::Video | Kind::Short))
+            .cloned()
+            .collect();
+        if shuffle {
+            use rand::seq::SliceRandom;
+            items.shuffle(&mut rand::rng());
+        }
+        if let Some(c) = items.first().cloned() {
+            self.sequence = 0;
+            self.playing_list = items;
+            self.open_video(c, None);
+        }
+    }
+    fn next_in_list(&mut self) {
+        let n = self.sequence + 1;
+        if n < self.playing_list.len() || self.repeat {
+            self.sequence = n % self.playing_list.len();
+            self.open_video(self.playing_list[self.sequence].clone(), None);
+        }
+    }
+    pub fn load_comments(&mut self, token: String, parent: Option<String>, append: bool) {
+        let Some(w) = &mut self.watch else { return };
+        let thread = if let Some(k) = &parent {
+            w.replies.entry(k.clone()).or_default()
+        } else {
+            &mut w.comments
+        };
+        if thread.busy {
+            return;
+        }
+        thread.busy = true;
+        thread.error.clear();
+        let (api, serial) = (self.api.clone(), self.serial);
+        let requested = token.clone();
+        self.task(
+            async move { api.comments(&requested).await },
+            move |a, r| {
+                if serial != a.serial {
+                    return;
+                }
+                let Some(w) = &mut a.watch else { return };
+                let top = parent.is_none();
+                let t = if let Some(k) = parent {
+                    w.replies.entry(k).or_default()
+                } else {
+                    &mut w.comments
+                };
+                t.busy = false;
+                match r {
+                    Ok(mut v) => {
+                        if append {
+                            let mut seen: HashSet<_> =
+                                t.data.items.iter().map(|c| c.id.clone()).collect();
+                            t.data
+                                .items
+                                .extend(v.items.into_iter().filter(|c| seen.insert(c.id.clone())));
+                            t.data.next = if v.next == token {
+                                String::new()
+                            } else {
+                                v.next
+                            };
+                        } else {
+                            if v.sorts.is_empty() {
+                                v.sorts = t.data.sorts.clone();
+                            }
+                            if v.post.is_none() {
+                                v.post = t.data.post.clone();
+                            }
+                            t.data = v;
+                        }
+                        if top
+                            && !append
+                            && let Ok(data) = serde_json::to_string(&t.data)
+                        {
+                            let _ = a.db.0.execute(
+                                "INSERT OR REPLACE INTO comments_cache VALUES (?,?,?,unixepoch())",
+                                params![w.card.id, w.sort, data],
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        t.error = e;
+                        if top
+                            && t.data.items.is_empty()
+                            && let Ok(s) = a.db.0.query_row(
+                                "SELECT data FROM comments_cache WHERE video_id=? AND sort=?",
+                                params![w.card.id, w.sort],
+                                |r| r.get::<_, String>(0),
+                            )
+                            && let Ok(c) = serde_json::from_str(&s)
+                        {
+                            t.data = c;
+                        }
+                    }
+                }
+            },
+        );
+    }
+    pub fn post_comment(&mut self) {
+        if !self.api.account.active() {
+            self.dialog = Dialog::Session;
+            return;
+        }
+        let Some(w) = &mut self.watch else { return };
+        if w.posting || w.draft.trim().is_empty() {
+            return;
+        }
+        w.posting = true;
+        let msg = std::mem::take(&mut w.draft);
+        w.pending_text = msg.clone();
+        let parent = w.replying.as_ref().map(|c| c.id.clone());
+        let action = if let Some(c) = &w.replying {
+            c.reply.clone()
+        } else {
+            w.comments.data.post.clone()
+        };
+        let (api, vid, serial) = (self.api.clone(), w.card.id.clone(), self.serial);
+        self.task(
+            async move { api.comment(&vid, parent.as_deref(), action, &msg).await },
+            move |a, r| {
+                if serial != a.serial {
+                    return;
+                }
+                let Some(w) = &mut a.watch else { return };
+                w.posting = false;
+                let msg = std::mem::take(&mut w.pending_text);
+                match r {
+                    Ok(()) => {
+                        if let Some(c) = w.replying.take() {
+                            w.expanded.insert(c.id.clone());
+                            if !c.replies.is_empty() {
+                                a.load_comments(c.replies, Some(c.id), false);
+                            } else {
+                                a.watch_info();
+                            }
+                        } else {
+                            let token = w.info.comments.clone();
+                            if !token.is_empty() {
+                                a.load_comments(token, None, false);
+                            }
+                        }
+                        a.message("Comentario publicado");
+                    }
+                    Err(e) => {
+                        w.draft = msg;
+                        a.message(e);
+                    }
+                }
+            },
+        );
+    }
+}
