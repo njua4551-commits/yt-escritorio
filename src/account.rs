@@ -1,7 +1,7 @@
 use crate::data::Paths;
 #[cfg(not(target_os = "android"))]
 use crate::resources::ytdlp;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderValue};
 use serde_json::{Value, json};
@@ -63,12 +63,33 @@ impl Account {
             ["firefox", "chrome", "edge", "brave"].contains(&browser),
             "Navegador no admitido"
         );
+        let mut invalid = None;
+        let mut failed = None;
+        for spec in browser_specs(browser) {
+            match Self::extract(paths, &spec, browser).await {
+                Ok(text) => match Self::from_cookie_text(&text) {
+                    Ok(account) => return Ok(account),
+                    Err(e) => invalid = Some(e),
+                },
+                Err(e) => failed = failed.or(Some(e)),
+            }
+        }
+        if let Some(e) = invalid {
+            return Err(e);
+        }
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        Err(anyhow!("No se pudo abrir la sesión de {browser}"))
+    }
+    #[cfg(not(target_os = "android"))]
+    async fn extract(paths: &Paths, spec: &str, browser: &str) -> Result<String> {
         let dir = tempfile::tempdir()?;
         let file = dir.path().join("session.txt");
         let out = tokio::time::timeout(
             Duration::from_secs(70),
             ytdlp(paths)?
-                .args(["--cookies-from-browser", browser, "--cookies"])
+                .args(["--cookies-from-browser", spec, "--cookies"])
                 .arg(&file)
                 .args([
                     "--flat-playlist",
@@ -85,8 +106,7 @@ impl Account {
             out.status.success(),
             "No se pudo abrir la sesión de {browser}. Comprobá el perfil, el llavero y que hayas iniciado sesión en YouTube."
         );
-        let text = tokio::fs::read_to_string(file).await?;
-        Self::from_cookie_text(&text)
+        Ok(tokio::fs::read_to_string(file).await?)
     }
     fn from_cookie_text(text: &str) -> Result<Self> {
         let mut cookies = BTreeMap::new();
@@ -105,7 +125,7 @@ impl Account {
         }
         ensure!(
             cookies.contains_key("SAPISID") || cookies.contains_key("__Secure-3PAPISID"),
-            "No hay una sesión de YouTube en ese perfil"
+            "No hay una sesión de YouTube en ese perfil. Abrí youtube.com en ese navegador e iniciá sesión; si ya la tenías, desbloqueá el llavero del sistema."
         );
         Ok(Self {
             cookies: Arc::new(cookies),
@@ -152,6 +172,20 @@ impl Account {
         );
         Ok(h)
     }
+}
+
+/// Chromium keeps its cookie key in the desktop keyring. yt-dlp guesses the
+/// keyring from the desktop environment, which fails on Wayland compositors it
+/// does not recognise (Hyprland, Sway...). Try the keyrings explicitly instead
+/// of leaving those users without a session.
+#[cfg(not(target_os = "android"))]
+fn browser_specs(browser: &str) -> Vec<String> {
+    let mut specs = vec![browser.to_owned()];
+    if cfg!(target_os = "linux") && browser != "firefox" {
+        specs.push(format!("{browser}+gnomekeyring"));
+        specs.push(format!("{browser}+kwallet"));
+    }
+    specs
 }
 impl OAuth {
     pub async fn login(http: &reqwest::Client, id: String, secret: String) -> Result<Account> {
@@ -280,5 +314,22 @@ impl OAuth {
             );
         }
         Ok(v)
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::browser_specs;
+
+    #[test]
+    fn chromium_retries_every_desktop_keyring() {
+        assert_eq!(browser_specs("firefox"), ["firefox"]);
+        let specs = browser_specs("brave");
+        assert_eq!(specs[0], "brave");
+        if cfg!(target_os = "linux") {
+            assert_eq!(specs[1..], ["brave+gnomekeyring", "brave+kwallet"]);
+        } else {
+            assert_eq!(specs.len(), 1);
+        }
     }
 }
