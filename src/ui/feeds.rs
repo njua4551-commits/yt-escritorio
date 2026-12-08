@@ -356,7 +356,7 @@ fn rows(a: &mut App, ui: &mut Ui) {
     let mut open = None;
     let mut remove = None;
     let mut save = None;
-    for c in &a.page.items {
+    for (index, c) in a.page.items.iter().enumerate() {
         let size = vec2(ui.available_width(), w * 9. / 16. + 7.);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         if !ui.is_rect_visible(rect) {
@@ -376,7 +376,7 @@ fn rows(a: &mut App, ui: &mut Ui) {
                 Layout::top_down(Align::Min),
                 |ui| {
                     if row(ui, &mut a.images, c, w, progress(&a.history, &c.id)) {
-                        open = Some(c.clone());
+                        open = Some(index);
                     }
                 },
             );
@@ -405,8 +405,15 @@ fn rows(a: &mut App, ui: &mut Ui) {
     if let Some(c) = save {
         a.dialog = Dialog::Save(c);
     }
-    if let Some(c) = open {
-        a.open(c);
+    if let Some(index) = open {
+        let card = &a.page.items[index];
+        if matches!(a.route, Route::List(_) | Route::RemoteList(_))
+            && matches!(card.kind, Kind::Video | Kind::Short)
+        {
+            a.start_list(index, false);
+        } else {
+            a.open(card.clone());
+        }
     }
 }
 fn progress(h: &[History], id: &str) -> f32 {
@@ -462,10 +469,10 @@ fn filters(a: &mut App, ui: &mut Ui) {
 fn list_controls(a: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         if pill(ui, format!("{}  Reproducir", ic::PLAY), false).clicked() {
-            a.start_list(false);
+            a.start_list(0, false);
         }
         if pill(ui, format!("{}  Aleatorio", ic::SHUFFLE), false).clicked() {
-            a.start_list(true);
+            a.start_list(0, true);
         }
         ui.checkbox(&mut a.repeat, "Repetir");
     });

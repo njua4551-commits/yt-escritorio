@@ -103,9 +103,15 @@ fn session(a: &mut App, ui: &mut Ui) {
                 "Para comentar o dar Me gusta con tu cuenta de YouTube. Se abre fuera de esta app.",
             );
         } else if cfg!(target_os = "android") {
+            if ui
+                .add(Button::new("Abrir mi biblioteca en YouTube ↗").min_size(vec2(0., 48.)))
+                .clicked()
+            {
+                a.open_in_youtube();
+            }
             small(
                 ui,
-                "Para usar tu cuenta sin importar archivos, elegí «Comentar en YouTube» debajo de un video.",
+                "Se abre YouTube con la cuenta que uses allí. Tu sesión no se copia a YT Escritorio.",
             );
         }
         ui.add_space(4.);

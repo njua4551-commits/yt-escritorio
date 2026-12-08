@@ -4,6 +4,7 @@ mod api;
 mod app;
 mod data;
 mod db;
+mod diag;
 mod downloads;
 mod extract;
 mod images;
@@ -20,12 +21,19 @@ fn main() -> Result<()> {
     let open = std::env::args_os().nth(1);
     let paths = data::Paths::discover()?;
     let db = db::Db::open(&paths.db)?;
+    diag::init(&paths.db);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(3)
         .enable_all()
         .build()?;
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
+        // A hidden Wayland surface may never receive a presentation callback.
+        // Don't let eglSwapBuffers block compositor pings or playback events.
+        #[cfg(target_os = "linux")]
+        vsync: !["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .iter()
+            .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty())),
         viewport: egui::ViewportBuilder::default()
             .with_title("YT Escritorio")
             .with_app_id("yt-escritorio")

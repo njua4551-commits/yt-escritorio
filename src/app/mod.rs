@@ -619,9 +619,15 @@ impl App {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(not(target_os = "android"))]
+        crate::diag::stage(crate::diag::Stage::Tick);
         self.tick(frame);
+        #[cfg(not(target_os = "android"))]
+        crate::diag::stage(crate::diag::Stage::Draw);
         ui::draw(self, ctx);
         self.images.release_unused(ctx);
+        #[cfg(not(target_os = "android"))]
+        crate::diag::end(self.player.as_ref().is_some_and(|p| p.ready && !p.paused));
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.stop_video();

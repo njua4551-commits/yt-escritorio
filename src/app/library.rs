@@ -17,13 +17,18 @@ impl App {
     }
 
     pub fn open_in_youtube(&mut self) {
-        let Some(link) = self.youtube_link() else {
-            return;
+        let video = self.youtube_link();
+        let handoff = video.is_some();
+        let link = match video {
+            Some(link) => link,
+            None if cfg!(target_os = "android") => "https://www.youtube.com/feed/you".into(),
+            None => return,
         };
         let serial = self.serial;
         let was_paused = self
             .watch
             .as_mut()
+            .filter(|_| handoff)
             .is_some_and(|w| std::mem::replace(&mut w.resume_paused, true));
         self.dialog = Dialog::None;
         self.task(
@@ -39,9 +44,10 @@ impl App {
                 .await?
             },
             move |a, result| match result {
-                Ok(()) if a.serial == serial => a.control(|p| p.pause()),
+                Ok(()) if handoff && a.serial == serial => a.control(|p| p.pause()),
                 Err(e) => {
-                    if a.serial == serial
+                    if handoff
+                        && a.serial == serial
                         && let Some(w) = &mut a.watch
                     {
                         w.resume_paused = was_paused;

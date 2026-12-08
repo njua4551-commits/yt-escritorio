@@ -157,7 +157,8 @@ public final class MainActivity extends NativeActivity {
                     startActivity(view);
                 }
                 PlaybackService service = PlaybackService.active;
-                if (service != null && service.player != null) service.player.pause();
+                if (service != null && service.player != null && !"/feed/you".equals(uri.getPath()))
+                    service.player.pause();
                 return "";
             } catch (ActivityNotFoundException noBrowser) {
                 openingYouTube = false;

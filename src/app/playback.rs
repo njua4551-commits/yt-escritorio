@@ -140,6 +140,8 @@ impl App {
     }
     pub(super) fn tick_video(&mut self, frame: &mut eframe::Frame) {
         let Some(w) = &mut self.watch else { return };
+        #[cfg(not(target_os = "android"))]
+        crate::diag::stage(crate::diag::Stage::Player);
         if !w.started && w.error.is_empty() && (w.media.is_some() || w.file.is_some()) {
             let result = (|| -> Result<()> {
                 if self.player.is_none() {
@@ -375,20 +377,16 @@ impl App {
             self.prefetch = Some((c.id.clone(), task.abort_handle()));
         }
     }
-    pub fn start_list(&mut self, shuffle: bool) {
-        let mut items: Vec<_> = self
-            .page
-            .items
-            .iter()
-            .filter(|c| matches!(c.kind, Kind::Video | Kind::Short))
-            .cloned()
-            .collect();
+    pub fn start_list(&mut self, from: usize, shuffle: bool) {
+        let playable = |c: &&Card| matches!(c.kind, Kind::Video | Kind::Short);
+        let sequence = self.page.items.iter().take(from).filter(playable).count();
+        let mut items: Vec<_> = self.page.items.iter().filter(playable).cloned().collect();
         if shuffle {
             use rand::seq::SliceRandom;
             items.shuffle(&mut rand::rng());
         }
-        if let Some(c) = items.first().cloned() {
-            self.sequence = 0;
+        if let Some(c) = items.get(sequence).cloned() {
+            self.sequence = sequence;
             self.playing_list = items;
             self.open_video(c, None);
         }
