@@ -8,7 +8,11 @@ Cliente no oficial de YouTube para escritorio y Android. Buscá videos y Shorts,
 
 1. Descargá el [APK para la mayoría de los celulares (ARM64)](https://github.com/njua4551-commits/yt-escritorio/releases/latest/download/YT-Escritorio-arm64-v8a.apk). Para un teléfono con Android **de 32 bits**, elegí [ARMv7](https://github.com/njua4551-commits/yt-escritorio/releases/latest/download/YT-Escritorio-armeabi-v7a.apk). [x86_64](https://github.com/njua4551-commits/yt-escritorio/releases/latest/download/YT-Escritorio-x86_64.apk) es para emuladores o equipos Intel.
 2. Abrí el `.apk` desde Descargas. Si Android lo pide, permití **Instalar apps desconocidas** para la aplicación con la que lo abriste. Requiere Android 8 o posterior.
-3. Para actualizar conservando la biblioteca, instalá la siguiente versión de **Releases** encima de la anterior. No necesitás GitHub, Google Play, una computadora ni herramientas de desarrollo.
+3. Si tenés **0.1.5 o anterior**, instalá el APK nuevo encima del anterior una vez. Tu biblioteca se conserva. A partir de **0.1.6**, la app descarga las actualizaciones: tocá **Instalar actualización** y confirmá en Android. La primera vez puede pedirte que permitas instalar apps desde YT Escritorio.
+
+## Instalar en PC
+
+Descargá de [Releases](https://github.com/njua4551-commits/yt-escritorio/releases/latest) el **ZIP** de tu sistema y arquitectura, extraelo completo y abrí YT Escritorio. En Linux y macOS necesitás libmpv; las [dependencias por sistema](#compilar-escritorio) figuran más abajo. Si venís de 0.1.5 o anterior, hacé esta instalación una vez para recibir las próximas versiones desde la app.
 
 ## Capturas
 
@@ -20,6 +24,7 @@ Cliente no oficial de YouTube para escritorio y Android. Buscá videos y Shorts,
 
 ## Uso
 
+- **Actualizaciones:** en PC y Android, la app busca una versión estable al abrirse y luego una vez al día mientras sigue abierta. Descarga el paquete de tu arquitectura y comprueba su SHA-256. En PC la versión nueva se abre desde el mismo lanzador la próxima vez; no corta la reproducción. En Android podés elegir **Más tarde** y volver a **Ajustes → Actualizaciones** para instalar. Ahí también podés desactivar la descarga automática o buscar en el momento. Esta opción es independiente de las actualizaciones de `yt-dlp`.
 - **Inicio:** elegí una miniatura o escribí un título, un enlace de YouTube o un enlace corto en el buscador. Si YouTube no entrega recomendaciones, Inicio identifica la selección de búsqueda que muestra en su lugar.
 - **Música:** tocá **Música** debajo del reproductor o activá **Ajustes → Reproducción → Modo música**. Conserva la posición y se puede seguir navegando con el minirreproductor. Prefiere una pista exclusivamente de audio; cuando el directo solo ofrece audio y video juntos, desactiva la decodificación de video. Volvé a tocar el botón para recuperar la imagen.
 - **Descargas:** elegí calidad o solo audio, y opcionalmente un tramo. Las descargas terminadas se abren desde **Descargas** sin volver a resolver una URL. **Abrir archivo** reproduce audio o video del equipo; en Android se usa el selector del sistema sin duplicar el archivo. Podés pausar una descarga y recuperar su archivo parcial tras cerrar y volver a abrir la aplicación.
@@ -68,7 +73,7 @@ adb install -r dist/android/YT-Escritorio-arm64-v8a.apk
 
 Hay un APK por arquitectura para no duplicar Python, FFmpeg ni la biblioteca Rust. El código Rust se optimiza en `release`. El comando local por defecto usa tu clave de desarrollo. Las versiones de **Releases** usan una **clave de distribución estable**. Una instalación de desarrollo no se puede actualizar con un APK firmado por otra clave.
 
-Para mantenedores: [Android APK](.github/workflows/android-release.yml) compila las tres arquitecturas, verifica la firma y publica los `.apk` y `SHA256SUMS.txt`. El tag `vX.Y.Z` debe coincidir con `Cargo.toml`. El repositorio necesita los secretos `ANDROID_KEYSTORE_BASE64` (PKCS12 con alias `yt-escritorio`) y `ANDROID_KEY_PASSWORD`. Para reproducir la firma localmente, apuntá `YT_KEYSTORE` a ese archivo, pasá `YT_KEY_PASSWORD` por el entorno y ejecutá `python3 scripts/android.py --release`. Las claves no van en Git.
+Para mantenedores: [el workflow de publicación](.github/workflows/android-release.yml) verifica la firma de los tres APK y los publica junto con [los ZIP de escritorio](.github/workflows/desktop-release.yml) y `SHA256SUMS.txt`. Hay paquetes para Linux y macOS (x86-64 y ARM64), y Windows x86-64. `python3 scripts/build.py --archive` genera el ZIP de la plataforma local. El tag `vX.Y.Z` debe coincidir con `Cargo.toml`. El repositorio necesita los secretos `ANDROID_KEYSTORE_BASE64` (PKCS12 con alias `yt-escritorio`) y `ANDROID_KEY_PASSWORD`. Para reproducir la firma localmente, apuntá `YT_KEYSTORE` a ese archivo, pasá `YT_KEY_PASSWORD` por el entorno y ejecutá `python3 scripts/android.py --release`. Las claves no van en Git.
 
 ## Estructura
 

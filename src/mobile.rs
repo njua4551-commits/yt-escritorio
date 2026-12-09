@@ -13,6 +13,7 @@ mod player;
 #[path = "android/resources.rs"]
 mod resources;
 mod ui;
+mod updates;
 
 #[unsafe(no_mangle)]
 fn android_main(activity: winit::platform::android::activity::AndroidApp) {

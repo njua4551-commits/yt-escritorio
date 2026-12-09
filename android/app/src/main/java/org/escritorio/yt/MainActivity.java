@@ -35,6 +35,7 @@ public final class MainActivity extends NativeActivity {
     private boolean openingYouTube;
     private final java.util.concurrent.atomic.AtomicReference<String> shared = new java.util.concurrent.atomic.AtomicReference<>("");
     private final Documents documents = new Documents(this);
+    private final AppUpdates updates = new AppUpdates(this);
     private final Handler main = new Handler(Looper.getMainLooper());
 
     @Override public void onCreate(Bundle state) {
@@ -104,6 +105,9 @@ public final class MainActivity extends NativeActivity {
         try {
             switch(op) {
                 case "path":return folder(arg).getAbsolutePath();
+                case "appVersion":return updates.installed();
+                case "apkVersion":return updates.checkedVersion(new File(arg));
+                case "installUpdate":return updates.install();
                 case "extractorAsset":extractorAsset();return "";
                 case "extractor":return extractor();
                 case "document":case "dictate":return documents.pick(op.equals("dictate")?"voice":arg);
@@ -236,6 +240,10 @@ public final class MainActivity extends NativeActivity {
         super.onPictureInPictureModeChanged(pip,c);pinned=pip;enteringPip=false;place();
     }
     @Override public void onBackPressed(){if(!isTaskRoot())super.onBackPressed();else {if(videoActive&&!music)enterPip();else moveTaskToBack(true);}}
-    @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);documents.result(req,res,data);}
+    @Override protected void onActivityResult(int req,int res,Intent data){
+        super.onActivityResult(req,res,data);
+        if(req==AppUpdates.ALLOW_INSTALL)updates.afterPermission();
+        else documents.result(req,res,data);
+    }
     @Override protected void onDestroy(){documents.close();removeMovie();if(current.get()==this)current.clear();super.onDestroy();}
 }

@@ -76,6 +76,37 @@ pub fn draw(a: &mut App, ctx: &Context) {
                     header(a, ui);
                 }
             });
+        #[cfg(target_os = "android")]
+        if !matches!(a.route, Route::Watch(_) | Route::Shorts | Route::Settings)
+            && let Some(version) = a.updates.ready.clone()
+            && a.updates.later.as_ref() != Some(&version)
+        {
+            let en = a.settings.lang == "en";
+            TopBottomPanel::top("actualización disponible").show(ctx, |ui| {
+                ui.spacing_mut().interact_size.y = 48.;
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(
+                            !a.updates.busy,
+                            Button::new(format!(
+                                "{} {version}",
+                                if en {
+                                    "Install update"
+                                } else {
+                                    "Instalar actualización"
+                                }
+                            )),
+                        )
+                        .clicked()
+                    {
+                        a.install_app();
+                    }
+                    if ui.button(if en { "Later" } else { "Más tarde" }).clicked() {
+                        a.updates.later = Some(version);
+                    }
+                });
+            });
+        }
         if compact {
             TopBottomPanel::bottom("navegación")
                 .exact_height(56.)

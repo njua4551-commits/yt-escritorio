@@ -265,6 +265,7 @@ pub struct Settings {
     pub pause_history: bool,
     pub browser: String,
     pub update: bool,
+    pub update_app: bool,
     pub whisper_model: PathBuf,
 }
 impl Default for Settings {
@@ -287,6 +288,7 @@ impl Default for Settings {
             pause_history: false,
             browser: String::new(),
             update: true,
+            update_app: true,
             whisper_model: PathBuf::new(),
         }
     }

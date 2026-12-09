@@ -8,6 +8,9 @@ enum Action {
     Restore,
     File(&'static str),
     ClearSearches,
+    CheckApp,
+    #[cfg(target_os = "android")]
+    InstallApp,
     Update,
     #[cfg(not(target_os = "android"))]
     Provider,
@@ -21,7 +24,14 @@ pub fn view(a: &mut App, ui: &mut Ui) {
         "Ajustes"
     });
     ui.add_space(8.);
-    let action = form(ui, &mut a.settings, a.api.account.active(), a.working).inner;
+    let action = form(
+        ui,
+        &mut a.settings,
+        a.api.account.active(),
+        a.working,
+        &a.updates,
+    )
+    .inner;
     if before != a.settings {
         if before.theme != a.settings.theme {
             style::theme(ui.ctx(), &a.settings);
@@ -56,6 +66,9 @@ pub fn view(a: &mut App, ui: &mut Ui) {
             }
         }
         Some(Action::Update) => a.update_tool(true),
+        Some(Action::CheckApp) => a.check_app(true),
+        #[cfg(target_os = "android")]
+        Some(Action::InstallApp) => a.install_app(),
         #[cfg(not(target_os = "android"))]
         Some(Action::Provider) => a.provider(),
         None => {}
@@ -67,6 +80,7 @@ fn form(
     s: &mut Settings,
     connected: bool,
     working: bool,
+    updates: &crate::app::AppUpdates,
 ) -> scroll_area::ScrollAreaOutput<Option<Action>> {
     let en = s.lang == "en";
     ScrollArea::vertical()
@@ -98,6 +112,7 @@ fn form(
                         ui.selectable_value(&mut s.lang, "en".into(), "English");
                     });
             });
+            if let Some(selected) = app_updates(ui, s, updates) { action = Some(selected); }
             section(ui, if en { "Playback" } else { "Reproducción" });
             if ui.selectable_label(s.music, format!("{}  {}", ic::HEADPHONES, if en { "Music mode · Audio only" } else { "Modo música · Solo audio" })).clicked() {
                 action = Some(Action::Music);
@@ -243,6 +258,88 @@ fn playback(ui: &mut Ui, s: &mut Settings, narrow: bool) {
     }
 }
 
+fn app_updates(
+    ui: &mut Ui,
+    settings: &mut Settings,
+    updates: &crate::app::AppUpdates,
+) -> Option<Action> {
+    let en = settings.lang == "en";
+    section(ui, if en { "App updates" } else { "Actualizaciones" });
+    small(ui, concat!("YT Escritorio ", env!("CARGO_PKG_VERSION")));
+    ui.checkbox(
+        &mut settings.update_app,
+        if en {
+            "Download new versions automatically"
+        } else {
+            "Descargar nuevas versiones automáticamente"
+        },
+    );
+    if updates.busy {
+        let progress = updates.progress();
+        let text = match progress {
+            0 => if en {
+                "Checking for updates…"
+            } else {
+                "Buscando actualizaciones…"
+            }
+            .to_owned(),
+            1..=101 => format!(
+                "{} {} %",
+                if en { "Downloading" } else { "Descargando" },
+                progress - 1
+            ),
+            _ => if en {
+                "Preparing the update…"
+            } else {
+                "Preparando la actualización…"
+            }
+            .to_owned(),
+        };
+        ui.label(text);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(350));
+        return None;
+    }
+    if let Some(error) = &updates.error {
+        ui.label(error);
+    }
+    if let Some(version) = &updates.ready {
+        #[cfg(target_os = "android")]
+        if ui
+            .button(format!(
+                "{} {version}",
+                if en {
+                    "Install version"
+                } else {
+                    "Instalar versión"
+                }
+            ))
+            .clicked()
+        {
+            return Some(Action::InstallApp);
+        }
+        #[cfg(not(target_os = "android"))]
+        ui.label(if en {
+            format!("Version {version} is ready. Reopen the app to use it.")
+        } else {
+            format!("La versión {version} está lista. Cerrá y volvé a abrir la app para usarla.")
+        });
+    } else if updates.checked && updates.error.is_none() {
+        ui.label(if en {
+            "You’re up to date."
+        } else {
+            "Tenés la última versión."
+        });
+    }
+    ui.button(if en {
+        "Check for updates"
+    } else {
+        "Buscar actualización"
+    })
+    .clicked()
+    .then_some(Action::CheckApp)
+}
+
 fn group(ui: &mut Ui, narrow: bool, contents: impl FnOnce(&mut Ui)) {
     if narrow {
         ui.vertical(contents);
@@ -300,7 +397,7 @@ mod tests {
                         .frame(Frame::NONE.inner_margin(16))
                         .show(ctx, |ui| {
                             let available = ui.available_rect_before_wrap();
-                            let out = form(ui, &mut settings, true, false);
+                            let out = form(ui, &mut settings, true, false, &Default::default());
                             assert!(
                                 out.content_size.x <= (available.width().min(860.) + 1.),
                                 "Contenido: {:?}, área: {available:?}",

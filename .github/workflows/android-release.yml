@@ -12,6 +12,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  desktop:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/desktop-release.yml
   build:
     # Signing credentials are only available on version tags, never on a PR.
     if: startsWith(github.ref, 'refs/tags/v')
@@ -62,17 +65,16 @@ jobs:
           retention-days: 3
 
   release:
-    needs: build
+    needs: [build, desktop]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          pattern: apk-*
           path: dist
           merge-multiple: true
-      - name: Publish all three APKs and checksums together
+      - name: Publish desktop packages, APKs and checksums together
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
@@ -80,16 +82,17 @@ jobs:
         run: |
           set -euo pipefail
           for abi in arm64-v8a armeabi-v7a x86_64; do test -s "YT-Escritorio-$abi.apk"; done
-          sha256sum *.apk > SHA256SUMS.txt
+          for platform in linux-x86_64 linux-aarch64 windows-x86_64 macos-aarch64 macos-x86_64; do test -s "YT-Escritorio-$platform.zip"; done
+          sha256sum *.apk *.zip > SHA256SUMS.txt
           if ! gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "YT Escritorio $GITHUB_REF_NAME" \
-              --notes 'Android 8+. Elegí arm64-v8a para la mayoría de los teléfonos, armeabi-v7a para ARM de 32 bits o x86_64 para un emulador. / Choose arm64-v8a for most phones, armeabi-v7a for 32-bit ARM or x86_64 for an emulator.'
+              --notes 'Android 8+: elegí el APK arm64-v8a para la mayoría de los teléfonos. Escritorio: descargá el ZIP de tu sistema y arquitectura. / Android 8+: choose the arm64-v8a APK for most phones. Desktop: choose the ZIP for your OS and architecture.'
           fi
           if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true ]; then
-            gh release upload "$GITHUB_REF_NAME" ./*.apk SHA256SUMS.txt --clobber
+            gh release upload "$GITHUB_REF_NAME" ./*.apk ./*.zip SHA256SUMS.txt --clobber
             gh release edit "$GITHUB_REF_NAME" --draft=false --latest
           else
-            for file in ./*.apk SHA256SUMS.txt; do
+            for file in ./*.apk ./*.zip SHA256SUMS.txt; do
               gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -Fx "${file#./}" > /dev/null
             done
           fi

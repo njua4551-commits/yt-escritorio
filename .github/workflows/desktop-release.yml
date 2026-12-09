@@ -1,0 +1,53 @@
+name: Desktop update packages
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, platform: linux-x86_64}
+          - {os: ubuntu-24.04-arm, platform: linux-aarch64}
+          - {os: windows-2025, platform: windows-x86_64}
+          - {os: macos-15, platform: macos-aarch64}
+          - {os: macos-15-intel, platform: macos-x86_64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Native dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libmpv-dev libxext-dev libxkbcommon-dev libwayland-dev libegl-dev \
+            libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev ffmpeg
+      - name: Native dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install mpv ffmpeg cairo pango
+      - name: Locate FFmpeg binaries (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ff = Get-ChildItem "$env:ChocolateyInstall/lib/ffmpeg" -Filter ffmpeg.exe -Recurse | Select-Object -First 1
+          if (!$ff) { throw "No se encontró ffmpeg.exe" }
+          $ff.DirectoryName | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - run: python scripts/build.py --archive
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: bundle-${{ matrix.platform }}
+          path: dist/YT-Escritorio-${{ matrix.platform }}.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3

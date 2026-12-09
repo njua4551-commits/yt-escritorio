@@ -23,7 +23,7 @@ def copy_bin(root):
     name = "bgutil/bgutil-ytdlp-pot-provider-2.0.2"
     for part in ["server/build", "server/node_modules"]:
         shutil.copytree(source / name / part, root / name / part, dirs_exist_ok=True,
-                        symlinks=os.name != "nt" , ignore=shutil.ignore_patterns(".bin", ".cache"))
+                        ignore=shutil.ignore_patterns(".bin", ".cache"))
     shutil.copy2(source / name / "server/package.json", root / name / "server")
     if (source / name / "LICENSE").exists():
         shutil.copy2(source / name / "LICENSE", root / name)
@@ -32,6 +32,7 @@ def copy_bin(root):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--install", action="store_true")
+    p.add_argument("--archive", action="store_true", help="Genera el ZIP de actualización de este sistema.")
     args = p.parse_args()
     system = platform.system()
     if args.install and system != "Linux":
@@ -90,6 +91,16 @@ def main():
     shutil.copy2(ROOT / "resources/app-icon.svg", resources)
     if system == "Darwin":
         subprocess.run(["codesign", "--force", "--deep", "--sign", "-", pkg], check=True)
+    if args.archive:
+        version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+        actual = subprocess.check_output([binaries / name, "--package-version"], text=True).strip()
+        if actual != version:
+            raise SystemExit(f"Se esperaba el ejecutable {version}, pero el paquete informa {actual!r}")
+        os_name = {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}[system]
+        machine = platform.machine().lower()
+        arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
+        archive = DIST / f"YT-Escritorio-{os_name}-{arch}"
+        print(shutil.make_archive(str(archive), "zip", pkg.parent, pkg.name))
     if args.install:
         desktop_dir = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "applications"
         desktop_dir.mkdir(parents=True, exist_ok=True)

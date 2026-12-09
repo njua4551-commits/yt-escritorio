@@ -1,5 +1,6 @@
 mod library;
 mod playback;
+mod updates;
 use crate::{
     account::Account,
     api::Api,
@@ -19,6 +20,7 @@ use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
+pub use updates::AppUpdates;
 
 type Delivery = Box<dyn FnOnce(&mut App) + Send>;
 pub type Reply<T> = std::result::Result<T, String>;
@@ -114,6 +116,7 @@ pub struct App {
     pub paths: Paths,
     pub db: Db,
     pub settings: Settings,
+    pub updates: AppUpdates,
     pub api: Api,
     pub rt: tokio::runtime::Runtime,
     pub images: Images,
@@ -194,6 +197,7 @@ impl App {
             paths,
             db,
             settings,
+            updates: Default::default(),
             api,
             rt,
             images,
@@ -261,6 +265,7 @@ impl App {
         if a.settings.update {
             a.update_tool(false);
         }
+        a.check_app(false);
         Ok(a)
     }
     pub fn task<T, F, C>(&self, future: F, done: C) -> tokio::task::AbortHandle
@@ -569,6 +574,7 @@ impl App {
         while let Ok(f) = self.rx.try_recv() {
             f(self);
         }
+        self.schedule_update();
         self.images.tick(&self.ctx);
         if self
             .suggest_at

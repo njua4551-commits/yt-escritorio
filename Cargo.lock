@@ -4941,7 +4941,7 @@ dependencies = [
 
 [[package]]
 name = "yt-escritorio"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4968,6 +4968,7 @@ dependencies = [
  "rfd",
  "rusqlite",
  "self_cell",
+ "semver",
  "serde",
  "serde_json",
  "sha1",

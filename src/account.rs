@@ -1,7 +1,7 @@
 use crate::data::Paths;
 #[cfg(not(target_os = "android"))]
 use crate::resources::ytdlp;
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderValue};
 use serde_json::{Value, json};
@@ -80,7 +80,7 @@ impl Account {
         if let Some(e) = failed {
             return Err(e);
         }
-        Err(anyhow!("No se pudo abrir la sesión de {browser}"))
+        Err(anyhow::anyhow!("No se pudo abrir la sesión de {browser}"))
     }
     #[cfg(not(target_os = "android"))]
     async fn extract(paths: &Paths, spec: &str, browser: &str) -> Result<String> {

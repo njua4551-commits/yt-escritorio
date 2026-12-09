@@ -11,6 +11,7 @@ mod images;
 mod player;
 mod resources;
 mod ui;
+mod updates;
 #[cfg(test)]
 mod verification;
 
@@ -19,7 +20,19 @@ use eframe::egui;
 
 fn main() -> Result<()> {
     let open = std::env::args_os().nth(1);
+    if open.as_deref() == Some(std::ffi::OsStr::new("--package-version")) {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let paths = data::Paths::discover()?;
+    let running_bundle = updates::desktop::launch(&paths)?;
+    if running_bundle.forwarded {
+        return Ok(());
+    }
+    if open.as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let db = db::Db::open(&paths.db)?;
     diag::init(&paths.db);
     let runtime = tokio::runtime::Builder::new_multi_thread()

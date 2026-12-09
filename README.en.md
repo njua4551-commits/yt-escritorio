@@ -8,7 +8,11 @@ An unofficial native YouTube client for desktop and Android. Search for videos o
 
 1. Download the [ARM64 APK for most phones](https://github.com/njua4551-commits/yt-escritorio/releases/latest/download/YT-Escritorio-arm64-v8a.apk). For a **32-bit Android system**, choose [ARMv7](https://github.com/njua4551-commits/yt-escritorio/releases/latest/download/YT-Escritorio-armeabi-v7a.apk). The [x86_64 APK](https://github.com/njua4551-commits/yt-escritorio/releases/latest/download/YT-Escritorio-x86_64.apk) is for Intel devices and emulators.
 2. Open the `.apk` in Downloads. If Android asks, allow **Install unknown apps** for the app you opened it from. Android 8.0 (API 26) or later is required.
-3. To update, install the next APK from **Releases** over the old one. The releases use the same signing key so your library stays on the device. You do not need a GitHub account, Google Play, a PC or developer tools.
+3. If you have **0.1.5 or earlier**, install the new APK over the old one once. Your library stays on the device. From **0.1.6**, updates download automatically: tap **Install update** and confirm in Android. The first time, Android may ask you to allow installs from YT Escritorio.
+
+## Install on desktop
+
+Download the **ZIP** for your OS and architecture from [Releases](https://github.com/njua4551-commits/yt-escritorio/releases/latest), extract the whole package and open YT Escritorio. Linux and macOS require libmpv; see [system dependencies](#build-from-source). Install once if you are on 0.1.5 or earlier to receive future updates in the app.
 
 ## Screenshots
 
@@ -25,6 +29,7 @@ An unofficial native YouTube client for desktop and Android. Search for videos o
 - **Downloads:** choose a resolution, audio format or time range. Pause, resume or retry from the queue. Completed downloads and local files play without resolving a YouTube URL. Android opens existing files through its system picker.
 - **Account:** no sign-in is needed to watch, follow channels locally or create local playlists. To comment or like with the account you already use, choose **Comentar en YouTube ↗** beneath a video. On Android, **Menu → Cuenta de YouTube → Abrir mi biblioteca en YouTube ↗** also opens your YouTube library. These links open the official YouTube app when installed on Android, or your browser. Your session stays in YouTube.
 - **To comment without leaving YT Escritorio:** on desktop, choose **Sign in** and click the browser where you already use YouTube (Firefox, Chrome, Edge or Brave). On Android, **Menu → [Cuenta de YouTube](docs/screenshots/android-sign-in.png) → Conectar una sesión dentro de la app → Importar archivo de sesión** accepts a Netscape-format YouTube cookie file. **Conectar con Google OAuth** is an advanced option for people who have their own desktop client with YouTube Data API v3 enabled.
+- **App updates:** desktop and Android check for stable releases when open, at most once a day. The app downloads the package for your architecture and verifies its SHA-256. On desktop the same launcher opens the new version next time, without interrupting playback. On Android, choose **Later** to postpone installation. **Settings → App updates** lets you install a pending update, check now, or disable automatic downloads independently of `yt-dlp` updates.
 - **Library:** import subscriptions from FreeTube, NewPipe or Google Takeout. SQLite export includes local playlists, history and positions, not media files, cookies or OAuth tokens.
 - **Keyboard:** `K` or Space plays/pauses, `M` mutes, `F` toggles fullscreen and `Alt`+Left goes back. Navigate Shorts with the wheel, arrows or a vertical swipe.
 
@@ -56,7 +61,7 @@ The desktop executable accepts search text, a URL or a local file. `yt-dlp` upda
 
 **Android:** JDK 17 or 21, SDK Platform 35, Build Tools 35 and NDK `28.2.13676358`. Set `ANDROID_HOME`. `python3 scripts/android.py` builds both ARM variants; use `--abi x86_64` for an emulator. Locally built test APKs use your development key and cannot update a build signed by someone else.
 
-**Publishing:** [Android APK](.github/workflows/android-release.yml) builds on a `vX.Y.Z` tag matching `Cargo.toml`, verifies signatures and publishes three APKs plus `SHA256SUMS.txt` to Releases. It uses the repository secrets `ANDROID_KEYSTORE_BASE64` (PKCS12 with alias `yt-escritorio`) and `ANDROID_KEY_PASSWORD`. To build the same distribution locally, set `YT_KEYSTORE` and `YT_KEY_PASSWORD` and pass `--release`.
+**Publishing:** [the release workflow](.github/workflows/android-release.yml) builds a `vX.Y.Z` tag matching `Cargo.toml`, verifies signatures and publishes three APKs, [desktop ZIPs](.github/workflows/desktop-release.yml) and `SHA256SUMS.txt`. Desktop targets are Linux and macOS (x86-64 and ARM64) and Windows x86-64. Run `python3 scripts/build.py --archive` to produce the local platform ZIP. APKs use the repository secrets `ANDROID_KEYSTORE_BASE64` (PKCS12 with alias `yt-escritorio`) and `ANDROID_KEY_PASSWORD`. To build the same distribution locally, set `YT_KEYSTORE` and `YT_KEY_PASSWORD` and pass `--release`.
 
 ## Verification and limitations
 
