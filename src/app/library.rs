@@ -3,21 +3,6 @@ use crate::{account::OAuth, resources};
 use anyhow::{Context, ensure};
 use rusqlite::params;
 impl App {
-    #[cfg(target_os = "android")]
-    pub fn open_browser_library(&self, section: &'static str) {
-        self.task(
-            async move {
-                tokio::task::spawn_blocking(move || crate::android::call("browserLibrary", section))
-                    .await?
-            },
-            |a, result| {
-                if let Err(error) = result {
-                    a.message(error);
-                }
-            },
-        );
-    }
-
     #[cfg(not(target_os = "android"))]
     pub fn youtube_link(&self) -> Option<String> {
         let w = self.watch.as_ref()?;

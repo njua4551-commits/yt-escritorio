@@ -43,6 +43,7 @@ jobs:
       - name: Build and verify signed APK
         env:
           ABI: ${{ matrix.abi }}
+          YT_ANDROID_GOOGLE_REGISTERED: ${{ vars.YT_ANDROID_GOOGLE_REGISTERED }}
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           YT_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |

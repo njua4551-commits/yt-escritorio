@@ -172,17 +172,6 @@ pub fn view(a: &mut App, ui: &mut Ui) {
                         a.reload();
                     }
                 });
-                #[cfg(target_os = "android")]
-                if !a.api.account.active()
-                    && ui
-                        .add(
-                            Button::new("Ver mis suscripciones en el navegador")
-                                .min_size(vec2(0., 48.)),
-                        )
-                        .clicked()
-                {
-                    a.open_browser_library("channels");
-                }
                 if !a.page.note.is_empty() {
                     small(ui, &a.page.note);
                 }

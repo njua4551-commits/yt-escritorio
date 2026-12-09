@@ -11,14 +11,6 @@ pub fn lists(a: &mut App, ui: &mut Ui) {
     });
     ui.add_space(8.);
     ScrollArea::vertical().show(ui, |ui| {
-        #[cfg(target_os = "android")]
-        if !a.api.account.active()
-            && ui
-                .add(Button::new("Ver mis playlists en el navegador").min_size(vec2(0., 48.)))
-                .clicked()
-        {
-            a.open_browser_library("playlists");
-        }
         for l in a.lists.clone() {
             ui.horizontal(|ui| {
                 let glyph = match l.system.as_str() {
