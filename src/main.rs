@@ -2,6 +2,7 @@
 mod account;
 mod api;
 mod app;
+mod archive;
 mod data;
 mod db;
 mod diag;

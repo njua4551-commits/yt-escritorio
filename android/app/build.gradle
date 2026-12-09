@@ -7,8 +7,8 @@ android {
         applicationId 'org.escritorio.yt'
         minSdk 26
         targetSdk 35
-        versionCode = (project.findProperty('appCode') ?: '1006').toInteger()
-        versionName = project.findProperty('appVersion') ?: '0.1.6'
+        versionCode = (project.findProperty('appCode') ?: '1007').toInteger()
+        versionName = project.findProperty('appVersion') ?: '0.1.7'
     }
     signingConfigs {
         if (System.getenv('YT_KEYSTORE')) {

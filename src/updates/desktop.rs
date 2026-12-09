@@ -1,5 +1,5 @@
 use super::*;
-use std::{env, fs::File, path::Component, process::Command};
+use std::{env, fs::File, process::Command};
 
 pub(super) fn directory(paths: &Paths) -> PathBuf {
     paths.db.with_file_name("actualizaciones").join(format!(
@@ -94,50 +94,10 @@ pub fn launch(paths: &Paths) -> Result<Launch> {
     Ok(launch)
 }
 
-fn extract(archive: File, dest: &Path) -> Result<()> {
-    let mut zip = zip::ZipArchive::new(archive)?;
-    let root = binary().components().next().unwrap();
-    let mut total = 0u64;
-    for i in 0..zip.len() {
-        let mut item = zip.by_index(i)?;
-        let name = item
-            .enclosed_name()
-            .context("Ruta no válida en el paquete")?;
-        ensure!(
-            name.components().next() == Some(root)
-                && name.components().all(|c| matches!(c, Component::Normal(_)))
-                && !item.is_symlink(),
-            "Archivo no válido en el paquete"
-        );
-        let path = dest.join(name);
-        if item.is_dir() {
-            fs::create_dir_all(path)?;
-            continue;
-        }
-        total = total
-            .checked_add(item.size())
-            .context("Paquete demasiado grande")?;
-        ensure!(total <= 2 * 1024 * 1024 * 1024, "Paquete demasiado grande");
-        fs::create_dir_all(path.parent().context("Archivo sin carpeta")?)?;
-        let mut output = File::create_new(&path)?;
-        let size = item.size();
-        let mut limited = std::io::Read::take(&mut item, size + 1);
-        ensure!(
-            io::copy(&mut limited, &mut output)? == size,
-            "Archivo incompleto en el paquete"
-        );
-        #[cfg(unix)]
-        if item.unix_mode().unwrap_or_default() & 0o111 != 0 {
-            use std::os::unix::fs::PermissionsExt;
-            output.set_permissions(fs::Permissions::from_mode(0o755))?;
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn stage(tmp: NamedTempFile, dir: &Path, version: &Version) -> Result<Option<Version>> {
     let staging = tempfile::tempdir_in(dir)?;
-    extract(tmp.reopen()?, staging.path())?;
+    let root = Path::new(binary().iter().next().unwrap());
+    crate::archive::extract(tmp.reopen()?, staging.path(), root)?;
     // Check the actual executable and native libraries before selecting this bundle.
     let mut command = Command::new(staging.path().join(binary()));
     #[cfg(windows)]

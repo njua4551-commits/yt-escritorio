@@ -76,6 +76,9 @@ impl App {
         if let Some(previous) = self.resolution.take() {
             previous.abort();
         }
+        if force && let Some((_, preload)) = self.prefetch.take() {
+            preload.abort();
+        }
         w.error.clear();
         w.media = None;
         w.started = false;
@@ -100,9 +103,6 @@ impl App {
                             w.card.kind = kind;
                             w.card.avatar = avatar;
                             w.media = Some(m);
-                            if a.route == Route::Shorts {
-                                a.preload_short();
-                            }
                         }
                         Err(e) => w.error = e,
                     }
@@ -238,13 +238,7 @@ impl App {
                 self.short_step(1);
             } else if !self.playing_list.is_empty() {
                 self.next_in_list();
-            } else if self.settings.autoplay
-                && let Some(c) = self
-                    .watch
-                    .as_ref()
-                    .and_then(|w| w.info.related.items.iter().find(|c| c.kind == Kind::Video))
-                    .cloned()
-            {
+            } else if let Some(c) = self.upcoming().cloned() {
                 self.open(c);
             }
             self.ctx.request_repaint();
@@ -257,6 +251,13 @@ impl App {
             w.loading_since = None;
             self.player = None;
             return;
+        }
+        if self
+            .player
+            .as_ref()
+            .is_some_and(|p| p.ready && !p.paused && p.pos > 0.)
+        {
+            self.preload_next();
         }
         self.ctx.request_repaint_after(Duration::from_millis(
             if self.settings.music || self.player.as_ref().is_some_and(|p| p.paused) {
@@ -363,18 +364,46 @@ impl App {
             self.more();
         }
     }
-    fn preload_short(&mut self) {
-        if let Some(c) = self.page.items.get(self.short_ix + 1) {
-            let (id, p, b, x) = (
-                c.id.clone(),
+    fn upcoming(&self) -> Option<&Card> {
+        if self.route == Route::Shorts {
+            self.page.items.get(self.short_ix + 1)
+        } else if !self.playing_list.is_empty() {
+            self.playing_list.get(self.next_list_index()?)
+        } else if self.settings.autoplay {
+            self.watch
+                .as_ref()?
+                .info
+                .related
+                .items
+                .iter()
+                .find(|c| c.kind == Kind::Video)
+        } else {
+            None
+        }
+    }
+    fn preload_next(&mut self) {
+        let next = self
+            .upcoming()
+            .filter(|c| c.local_source.is_empty())
+            .map(|c| c.id.as_str());
+        if next == self.prefetch.as_ref().map(|(id, _)| id.as_str()) {
+            return;
+        }
+        let next = next.map(str::to_owned);
+        if let Some((_, previous)) = self.prefetch.take() {
+            previous.abort();
+        }
+        if let Some(id) = next {
+            let (p, b, x) = (
                 self.paths.clone(),
                 self.settings.browser.clone(),
                 self.extractor.clone(),
             );
+            let key = id.clone();
             let task = self.rt.spawn(async move {
                 let _ = x.resolve(&p, &id, &b, false).await;
             });
-            self.prefetch = Some((c.id.clone(), task.abort_handle()));
+            self.prefetch = Some((key, task.abort_handle()));
         }
     }
     pub fn start_list(&mut self, from: usize, shuffle: bool) {
@@ -391,11 +420,18 @@ impl App {
             self.open_video(c, None);
         }
     }
-    fn next_in_list(&mut self) {
+    fn next_list_index(&self) -> Option<usize> {
         let n = self.sequence + 1;
-        if n < self.playing_list.len() || self.repeat {
-            self.sequence = n % self.playing_list.len();
-            self.open_video(self.playing_list[self.sequence].clone(), None);
+        if n < self.playing_list.len() {
+            Some(n)
+        } else {
+            (self.repeat && !self.playing_list.is_empty()).then_some(0)
+        }
+    }
+    fn next_in_list(&mut self) {
+        if let Some(n) = self.next_list_index() {
+            self.sequence = n;
+            self.open_video(self.playing_list[n].clone(), None);
         }
     }
     pub fn load_comments(&mut self, token: String, parent: Option<String>, append: bool) {

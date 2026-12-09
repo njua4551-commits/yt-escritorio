@@ -433,7 +433,8 @@ impl App {
                     if a.route == Route::Shorts {
                         p.items.retain(|c| c.kind == Kind::Short);
                     }
-                    if append {
+                    // A direct Shorts link starts playing before the feed arrives.
+                    if append || (a.route == Route::Shorts && !a.page.items.is_empty()) {
                         let mut ids: HashSet<_> = a
                             .page
                             .items
@@ -525,18 +526,8 @@ impl App {
             Kind::Short => {
                 self.navigate(Route::Shorts);
                 self.short_ix = 0;
-                self.page.items = vec![c.clone()];
-                self.start_video(c.clone(), None);
-                let (api, id) = (self.api.clone(), c.id.clone());
-                self.epoch += 1;
-                self.fetch(
-                    async move {
-                        let mut p = api.shorts().await?;
-                        p.items.retain(|x| x.id != id);
-                        Ok(p)
-                    },
-                    true,
-                );
+                self.page.items.push(c.clone());
+                self.start_video(c, None);
             }
         }
     }

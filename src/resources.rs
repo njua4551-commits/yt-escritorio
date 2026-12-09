@@ -7,6 +7,9 @@ use std::{
 };
 use tokio::process::Command;
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 pub fn command(bin: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut c = Command::new(bin);
     c.kill_on_drop(true);
@@ -14,7 +17,7 @@ pub fn command(bin: impl AsRef<std::ffi::OsStr>) -> Command {
     c.creation_flags(0x08000000);
     c
 }
-pub fn executable() -> &'static str {
+fn executable() -> &'static str {
     if cfg!(windows) {
         "yt-dlp.exe"
     } else {
@@ -26,30 +29,36 @@ fn asset() -> &'static str {
         ("windows", "aarch64") => "yt-dlp_arm64.exe",
         ("windows", _) => "yt-dlp.exe",
         ("macos", _) => "yt-dlp_macos",
+        ("linux", "aarch64") => "yt-dlp_linux_aarch64.zip",
+        ("linux", _) => "yt-dlp_linux.zip",
         (_, "aarch64") => "yt-dlp_linux_aarch64",
         _ => "yt-dlp_linux",
     }
 }
-pub fn sidecar(p: &Paths) -> PathBuf {
-    let n = executable();
-    let dir = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_owned))
-        .unwrap_or_default();
-    [
-        p.tools.join(n),
-        dir.join("resources/bin").join(n),
-        dir.join("../Resources/bin").join(n),
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("resources/bin")
-            .join(n),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
-    .unwrap_or_else(|| n.into())
+fn package_name() -> &'static str {
+    if cfg!(target_os = "linux") {
+        "yt-dlp.zip"
+    } else {
+        executable()
+    }
+}
+fn locate(p: &Paths, name: &str) -> Option<PathBuf> {
+    let updated = p.tools.join(name);
+    if updated.is_file() {
+        Some(updated)
+    } else {
+        sidecar_resource(name).filter(|path| path.is_file())
+    }
+}
+fn sidecar(p: &Paths) -> Result<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(zip) = locate(p, package_name()) {
+        return linux::runtime(p, &zip);
+    }
+    Ok(locate(p, executable()).unwrap_or_else(|| executable().into()))
 }
 pub fn ytdlp(p: &Paths) -> Result<Command> {
-    let mut c = command(sidecar(p));
+    let mut c = command(sidecar(p)?);
     c.args([
         "--ignore-config",
         "--no-color",
@@ -127,7 +136,7 @@ pub async fn update(p: &Paths, client: &reqwest::Client) -> Result<String> {
         .find(|(_, n)| n.trim().trim_start_matches('*') == file)
         .context("No se encontró la firma SHA-256 del recurso")?
         .0;
-    let current = sidecar(p);
+    let current = locate(p, package_name()).unwrap_or_else(|| package_name().into());
     let sum = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
         let mut f = std::fs::File::open(current)?;
         let mut digest = Sha256::new();
@@ -142,8 +151,8 @@ pub async fn update(p: &Paths, client: &reqwest::Client) -> Result<String> {
         client,
         &format!("{base}/{file}"),
         hash,
-        &p.tools.join(executable()),
-        true,
+        &p.tools.join(package_name()),
+        !cfg!(target_os = "linux"),
     )
     .await?;
     Ok(format!("yt-dlp {tag}"))

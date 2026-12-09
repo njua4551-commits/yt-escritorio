@@ -17,7 +17,7 @@ def copy_bin(root):
     source = ROOT / "resources/bin"
     root.mkdir(parents=True, exist_ok=True)
     for file in source.iterdir():
-        if file.is_file():
+        if file.is_file() and not (platform.system() == "Linux" and file.name == "yt-dlp"):
             shutil.copy2(file, root)
     shutil.copytree(source / "plugins", root / "plugins", dirs_exist_ok=True)
     name = "bgutil/bgutil-ytdlp-pot-provider-2.0.2"

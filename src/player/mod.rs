@@ -110,7 +110,7 @@ impl Player {
         match &self.backend {
             Backend::Audio(mpv) => mpv,
             Backend::Window { mpv, .. } => mpv,
-            Backend::Render(s) => s.core.borrow_owner(),
+            Backend::Render(s) => &s.mpv,
         }
     }
     fn cmd(&self, args: &[&str]) -> Result<()> {
