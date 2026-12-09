@@ -7,8 +7,8 @@ android {
         applicationId 'org.escritorio.yt'
         minSdk 26
         targetSdk 35
-        versionCode = (project.findProperty('appCode') ?: '1007').toInteger()
-        versionName = project.findProperty('appVersion') ?: '0.1.7'
+        versionCode = (project.findProperty('appCode') ?: '1008').toInteger()
+        versionName = project.findProperty('appVersion') ?: '0.1.8'
     }
     signingConfigs {
         if (System.getenv('YT_KEYSTORE')) {
@@ -30,6 +30,7 @@ android {
     packaging { jniLibs { useLegacyPackaging true } }
 }
 dependencies {
+    implementation 'com.google.android.gms:play-services-auth:22.0.0'
     implementation 'androidx.core:core:1.9.0'
     implementation 'androidx.media3:media3-exoplayer:1.5.1'
     implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'

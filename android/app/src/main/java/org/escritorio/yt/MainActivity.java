@@ -36,6 +36,7 @@ public final class MainActivity extends NativeActivity {
     private final java.util.concurrent.atomic.AtomicReference<String> shared = new java.util.concurrent.atomic.AtomicReference<>("");
     private final Documents documents = new Documents(this);
     private final AppUpdates updates = new AppUpdates(this);
+    private final GoogleSession google = new GoogleSession(this);
     private final Handler main = new Handler(Looper.getMainLooper());
 
     @Override public void onCreate(Bundle state) {
@@ -114,6 +115,14 @@ public final class MainActivity extends NativeActivity {
                 case "finishExport":documents.finishExport(new File(arg));return "";
                 case "shared":return shared.getAndSet("");
                 case "mediaName":return documents.name(Uri.parse(arg));
+                case "googleSaved":return google.remembered();
+                case "googleConnect":return google.connect();
+                case "googleRemember":google.remember(arg);return "";
+                case "googleToken":
+                    JSONObject grant = new JSONObject(arg);
+                    return google.token(grant.getString("account"),grant.optString("rejected"));
+                case "googleForget":google.forget();return "";
+                case "googleRevoke":google.revoke(arg);return "";
                 case "openYouTube":return openYouTube(Uri.parse(arg));
                 case "state":return PlaybackService.snapshot;
                 case "decoders":return decoders();
@@ -161,7 +170,7 @@ public final class MainActivity extends NativeActivity {
                     startActivity(view);
                 }
                 PlaybackService service = PlaybackService.active;
-                if (service != null && service.player != null && !"/feed/you".equals(uri.getPath()))
+                if (service != null && service.player != null)
                     service.player.pause();
                 return "";
             } catch (ActivityNotFoundException noBrowser) {
@@ -235,7 +244,7 @@ public final class MainActivity extends NativeActivity {
         }
     }
     @Override protected void onResume(){super.onResume();openingYouTube=false;}
-    @Override protected void onUserLeaveHint(){super.onUserLeaveHint();if(!openingYouTube)enterPip();}
+    @Override protected void onUserLeaveHint(){super.onUserLeaveHint();if(!openingYouTube&&!google.prompting())enterPip();}
     @Override public void onPictureInPictureModeChanged(boolean pip,Configuration c){
         super.onPictureInPictureModeChanged(pip,c);pinned=pip;enteringPip=false;place();
     }
@@ -243,7 +252,7 @@ public final class MainActivity extends NativeActivity {
     @Override protected void onActivityResult(int req,int res,Intent data){
         super.onActivityResult(req,res,data);
         if(req==AppUpdates.ALLOW_INSTALL)updates.afterPermission();
-        else documents.result(req,res,data);
+        else if(!google.result(req,res,data))documents.result(req,res,data);
     }
-    @Override protected void onDestroy(){documents.close();removeMovie();if(current.get()==this)current.clear();super.onDestroy();}
+    @Override protected void onDestroy(){google.close();documents.close();removeMovie();if(current.get()==this)current.clear();super.onDestroy();}
 }

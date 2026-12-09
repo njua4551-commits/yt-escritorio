@@ -82,8 +82,7 @@ pub fn show(a: &mut App, ctx: &Context, safe: Rect) {
     }
 }
 
-const MOBILE_SESSION_HELP: &str = "Elegí un archivo de cookies de YouTube en formato Netscape. Se guarda en el espacio privado de la aplicación.";
-
+#[cfg(not(target_os = "android"))]
 fn session(a: &mut App, ui: &mut Ui) {
     if a.api.account.active() {
         ui.label("La cuenta está conectada.");
@@ -102,53 +101,108 @@ fn session(a: &mut App, ui: &mut Ui) {
                 ui,
                 "Para comentar o dar Me gusta con tu cuenta de YouTube. Se abre fuera de esta app.",
             );
-        } else if cfg!(target_os = "android") {
-            if ui
-                .add(Button::new("Abrir mi biblioteca en YouTube ↗").min_size(vec2(0., 48.)))
-                .clicked()
-            {
-                a.open_in_youtube();
-            }
-            small(
-                ui,
-                "Se abre YouTube con la cuenta que uses allí. Tu sesión no se copia a YT Escritorio.",
-            );
         }
         ui.add_space(4.);
     }
-    if cfg!(target_os = "android") {
-        CollapsingHeader::new("Conectar una sesión dentro de la app").show(ui, |ui| {
-            ui.add(Label::new(MOBILE_SESSION_HELP).wrap());
-            if ui
-                .add(Button::new("Importar archivo de sesión").min_size(vec2(0., 48.)))
-                .clicked()
-            {
-                a.login_browser("import".into());
+    ui.strong("Conectar con tu navegador");
+    ui.label("Elegí el navegador donde ya iniciaste sesión en YouTube. La app usará esa sesión en este equipo.");
+    ui.horizontal_wrapped(|ui| {
+        for (id, name) in [
+            ("firefox", "Firefox"),
+            ("chrome", "Chrome"),
+            ("edge", "Edge"),
+            ("brave", "Brave"),
+        ] {
+            if pill(ui, name, false).clicked() {
+                a.login_browser(id.into());
             }
-            manual_oauth(a, ui);
-        });
-    } else {
-        ui.strong("Conectar con tu navegador");
-        ui.label("Elegí el navegador donde ya iniciaste sesión en YouTube. La app usará esa sesión en este equipo.");
-        ui.horizontal_wrapped(|ui| {
-            for (id, name) in [
-                ("firefox", "Firefox"),
-                ("chrome", "Chrome"),
-                ("edge", "Edge"),
-                ("brave", "Brave"),
-            ] {
-                if pill(ui, name, false).clicked() {
-                    a.login_browser(id.into());
-                }
-            }
-        });
-        manual_oauth(a, ui);
-    }
+        }
+    });
+    manual_oauth(a, ui);
     if !a.api.account.active() && ui.button("Seguir sin cuenta").clicked() {
         a.dialog = Dialog::None;
     }
 }
 
+#[cfg(any(target_os = "android", test))]
+enum MobileSignIn {
+    Google,
+    Import,
+    Skip,
+}
+
+#[cfg(any(target_os = "android", test))]
+fn mobile_sign_in(ui: &mut Ui, error: Option<&str>) -> Option<MobileSignIn> {
+    let mut action = None;
+    ui.label("Elegí tu cuenta de Google para comentar y dar Me gusta desde esta app.");
+    if ui
+        .add(Button::new("Iniciar sesión con Google").min_size(vec2(ui.available_width(), 48.)))
+        .clicked()
+    {
+        action = Some(MobileSignIn::Google);
+    }
+    if let Some(error) = error {
+        ui.label(error);
+    }
+    CollapsingHeader::new("Otras opciones").show(ui, |ui| {
+        small(
+            ui,
+            "Si ya tenés un archivo de sesión de YouTube, podés importarlo en este teléfono.",
+        );
+        if ui
+            .add(Button::new("Importar archivo de sesión").min_size(vec2(0., 48.)))
+            .clicked()
+        {
+            action = Some(MobileSignIn::Import);
+        }
+    });
+    if ui
+        .add(Button::new("Seguir sin cuenta").min_size(vec2(0., 48.)))
+        .clicked()
+    {
+        action = Some(MobileSignIn::Skip);
+    }
+    action
+}
+
+#[cfg(target_os = "android")]
+fn session(a: &mut App, ui: &mut Ui) {
+    if a.api.account.active() {
+        let label = if let Some(oauth) = &a.api.account.oauth {
+            ui.label("Cuenta de Google guardada en este teléfono:");
+            ui.label(&oauth.account);
+            "Volver a conectar con Google"
+        } else {
+            ui.label("Estás usando una sesión importada.");
+            "Usar una cuenta de Google"
+        };
+        if ui.add(Button::new(label).min_size(vec2(0., 48.))).clicked() {
+            a.login_google();
+        }
+        if let Some(error) = &a.google_error {
+            ui.label(error);
+        }
+        if ui
+            .add(Button::new("Cerrar sesión").min_size(vec2(0., 48.)))
+            .clicked()
+        {
+            a.logout();
+            a.dialog = Dialog::None;
+        }
+    } else {
+        match mobile_sign_in(ui, a.google_error.as_deref()) {
+            Some(MobileSignIn::Google) => a.login_google(),
+            Some(MobileSignIn::Import) => {
+                a.google_error = None;
+                a.login_browser("import".into());
+            }
+            Some(MobileSignIn::Skip) => a.dialog = Dialog::None,
+            None => {}
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 fn manual_oauth(a: &mut App, ui: &mut Ui) {
     CollapsingHeader::new("Conectar con Google OAuth").show(ui, |ui| {
         ui.label("Necesitás una credencial de aplicación de escritorio con YouTube Data API v3 habilitada.");
@@ -334,7 +388,6 @@ mod tests {
     #[test]
     fn session_dialog_stays_inside_the_visible_phone_area() {
         let ctx = Context::default();
-        let mut client_id = String::new();
         for (width, height, left, top, right, bottom) in [
             (390., 800., 0., 24., 0., 24.),
             (320., 640., 0., 24., 0., 24.),
@@ -349,21 +402,9 @@ mod tests {
                     ..Default::default()
                 };
                 let _ = ctx.run(input, |ctx| {
-                    let mut fields = Vec::new();
+                    let mut content = Rect::NOTHING;
                     let response = panel(ctx, safe, "Cuenta de YouTube", |ui| {
-                        fields.push(ui.add(Label::new(MOBILE_SESSION_HELP).wrap()).rect);
-                        fields.push(ui.button("Importar archivo de sesión").rect);
-                        CollapsingHeader::new("Conectar con Google OAuth")
-                            .default_open(true)
-                            .show(ui, |ui| {
-                                fields.push(
-                                    ui.add(
-                                        TextEdit::singleline(&mut client_id)
-                                            .desired_width(ui.available_width()),
-                                    )
-                                    .rect,
-                                );
-                            });
+                        content = ui.scope(|ui| mobile_sign_in(ui, Some("Google necesita tu permiso otra vez. Volvé a conectar la cuenta."))).response.rect;
                     });
                     if pass == 3 {
                         let outer = response.response.rect;
@@ -372,19 +413,9 @@ mod tests {
                             "Diálogo {outer:?}, área visible {safe:?}"
                         );
                         assert!((outer.center() - safe.center()).length() < 2.);
-                        assert_eq!(fields.len(), 3);
-                        for field in fields {
-                            assert!(
-                                field.left() >= outer.left() + 15.
-                                    && field.right() <= outer.right() - 15.,
-                                "Control {field:?}, diálogo {outer:?}"
-                            );
-                            if safe.height() > 400. {
-                                assert!(
-                                    outer.shrink(12.).contains_rect(field),
-                                    "Control recortado {field:?}, diálogo {outer:?}"
-                                );
-                            }
+                        assert!(content.left() >= outer.left() + 15. && content.right() <= outer.right() - 15., "Formulario {content:?}, diálogo {outer:?}");
+                        if safe.height() > 400. {
+                            assert!(outer.shrink(12.).contains_rect(content), "Formulario recortado: {content:?}, diálogo {outer:?}");
                         }
                     }
                 });

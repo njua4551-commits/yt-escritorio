@@ -2,12 +2,17 @@ use crate::data::Paths;
 #[cfg(not(target_os = "android"))]
 use crate::resources::ytdlp;
 use anyhow::{Context, Result, bail, ensure};
+#[cfg(not(target_os = "android"))]
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderValue};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
+#[cfg(not(target_os = "android"))]
 use sha2::Sha256;
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+#[cfg(not(target_os = "android"))]
+use std::time::Duration;
+use std::{collections::BTreeMap, sync::Arc};
+#[cfg(not(target_os = "android"))]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Clone, Default)]
@@ -15,11 +20,16 @@ pub struct Account {
     cookies: Arc<BTreeMap<String, String>>,
     pub oauth: Option<Arc<OAuth>>,
 }
+#[cfg(not(target_os = "android"))]
 pub struct OAuth {
     id: String,
     secret: String,
     refresh: String,
     token: tokio::sync::Mutex<(String, std::time::Instant)>,
+}
+#[cfg(target_os = "android")]
+pub struct OAuth {
+    pub account: String,
 }
 impl Account {
     pub fn active(&self) -> bool {
@@ -187,6 +197,7 @@ fn browser_specs(browser: &str) -> Vec<String> {
     }
     specs
 }
+#[cfg(not(target_os = "android"))]
 impl OAuth {
     pub async fn login(http: &reqwest::Client, id: String, secret: String) -> Result<Account> {
         ensure!(
@@ -259,16 +270,13 @@ impl OAuth {
             })),
         })
     }
-    pub async fn call(
-        &self,
-        http: &reqwest::Client,
-        method: reqwest::Method,
-        path: &str,
-        params: &[(&str, &str)],
-        body: Option<Value>,
-    ) -> Result<Value> {
+    async fn access_token(&self, http: &reqwest::Client, rejected: Option<&str>) -> Result<String> {
         let mut lock = self.token.lock().await;
-        if lock.1.elapsed() > Duration::from_secs(3200) {
+        if lock.1.elapsed() > Duration::from_secs(3200) || rejected == Some(lock.0.as_str()) {
+            ensure!(
+                !self.refresh.is_empty(),
+                "Volvé a iniciar sesión con Google."
+            );
             let r: Value = http
                 .post("https://oauth2.googleapis.com/token")
                 .form(&[
@@ -290,22 +298,107 @@ impl OAuth {
                 std::time::Instant::now(),
             );
         }
-        let mut req = http
-            .request(
-                method,
-                format!("https://www.googleapis.com/youtube/v3/{path}"),
-            )
-            .bearer_auth(&lock.0)
-            .query(params);
-        drop(lock);
-        if let Some(b) = body {
-            req = req.json(&b);
+        Ok(lock.0.clone())
+    }
+}
+
+#[cfg(target_os = "android")]
+impl OAuth {
+    fn for_account(account: String) -> Option<Account> {
+        (!account.is_empty()).then(|| Account {
+            oauth: Some(Arc::new(Self { account })),
+            ..Account::default()
+        })
+    }
+
+    pub fn remembered() -> Result<Option<Account>> {
+        Ok(Self::for_account(crate::android::call("googleSaved", "")?))
+    }
+
+    pub async fn connect(http: &reqwest::Client) -> Result<Option<Account>> {
+        #[derive(serde::Deserialize)]
+        struct Grant {
+            account: String,
+            token: String,
         }
-        let r = req.send().await?;
+        let grant =
+            tokio::task::spawn_blocking(|| crate::android::call("googleConnect", "")).await??;
+        // Dismissing Google's account or consent screen leaves the current session intact.
+        if grant.is_empty() {
+            return Ok(None);
+        }
+        let grant: Grant = serde_json::from_str(&grant)?;
+        // Verify access to YouTube itself before replacing a previously working account.
+        let r = http
+            .get("https://www.googleapis.com/youtube/v3/channels")
+            .query(&[
+                ("part", "id"),
+                ("mine", "true"),
+                ("maxResults", "1"),
+                ("fields", "kind"),
+            ])
+            .bearer_auth(grant.token)
+            .send()
+            .await?;
+        ensure!(
+            Self::response(r).await?["kind"] == "youtube#channelListResponse",
+            "YouTube no pudo confirmar el acceso a esta cuenta."
+        );
+        Ok(Self::for_account(grant.account))
+    }
+
+    async fn access_token(&self, _: &reqwest::Client, rejected: Option<&str>) -> Result<String> {
+        let args =
+            json!({"account": self.account, "rejected": rejected.unwrap_or_default()}).to_string();
+        tokio::task::spawn_blocking(move || crate::android::call("googleToken", &args)).await?
+    }
+}
+
+impl OAuth {
+    pub async fn call(
+        &self,
+        http: &reqwest::Client,
+        method: reqwest::Method,
+        path: &str,
+        params: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> Result<Value> {
+        let url = format!("https://www.googleapis.com/youtube/v3/{path}");
+        let request = |token: &str| {
+            let req = http
+                .request(method.clone(), &url)
+                .query(params)
+                .bearer_auth(token);
+            if let Some(b) = &body {
+                req.json(b)
+            } else {
+                req
+            }
+        };
+        let token = self.access_token(http, None).await?;
+        let mut r = request(&token).send().await?;
+        if r.status() == reqwest::StatusCode::UNAUTHORIZED {
+            let fresh = self.access_token(http, Some(&token)).await?;
+            r = request(&fresh).send().await?;
+        }
+        Self::response(r).await
+    }
+
+    async fn response(r: reqwest::Response) -> Result<Value> {
         let status = r.status();
         let text = r.text().await?;
         let v: Value = serde_json::from_str(&text).unwrap_or(json!(null));
         if !status.is_success() {
+            if v.pointer("/error/errors/0/reason").and_then(Value::as_str)
+                == Some("accessNotConfigured")
+                || v["error"]["details"]
+                    .as_array()
+                    .is_some_and(|xs| xs.iter().any(|x| x["reason"] == "SERVICE_DISABLED"))
+            {
+                bail!(
+                    "El proyecto de YT Escritorio todavía no tiene habilitada la API de YouTube en Google."
+                );
+            }
             bail!(
                 "{}",
                 v.pointer("/error/message")

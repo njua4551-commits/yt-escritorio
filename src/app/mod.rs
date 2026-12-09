@@ -162,8 +162,12 @@ pub struct App {
     pub short_move: Instant,
     pub dialog: Dialog,
     pub input: String,
+    #[cfg(not(target_os = "android"))]
     pub oauth_id: String,
+    #[cfg(not(target_os = "android"))]
     pub oauth_secret: String,
+    #[cfg(target_os = "android")]
+    pub google_error: Option<String>,
     pub working: bool,
     pub preset: String,
     pub range: bool,
@@ -189,7 +193,21 @@ impl App {
         }
         let ctx = cc.egui_ctx.clone();
         let logo = ui::style::setup(&ctx, &settings)?;
-        let api = Api::new(Account::default(), &settings.lang)?;
+        #[cfg(not(target_os = "android"))]
+        let account = Account::default();
+        #[cfg(target_os = "android")]
+        let (account, google_error) = match crate::account::OAuth::remembered() {
+            Ok(Some(account)) => {
+                settings.browser.clear();
+                (account, None)
+            }
+            Ok(None) => (Account::default(), None),
+            Err(_) => (
+                Account::default(),
+                Some("No se pudo leer la cuenta guardada. Volvé a conectarla.".into()),
+            ),
+        };
+        let api = Api::new(account, &settings.lang)?;
         let images = Images::new(paths.cache.clone(), api.http.clone(), rt.handle().clone());
         let queue = Queue::new(paths.clone(), ctx.clone(), &rt)?;
         let (tx, rx) = mpsc::channel();
@@ -243,8 +261,12 @@ impl App {
             short_move: Instant::now(),
             dialog: Dialog::None,
             input: String::new(),
+            #[cfg(not(target_os = "android"))]
             oauth_id: String::new(),
+            #[cfg(not(target_os = "android"))]
             oauth_secret: String::new(),
+            #[cfg(target_os = "android")]
+            google_error,
             working: false,
             preset: "1080p".into(),
             range: false,
@@ -258,7 +280,7 @@ impl App {
             jobs_at: Instant::now(),
         };
         a.reload();
-        if !a.settings.browser.is_empty() {
+        if !a.api.account.active() && !a.settings.browser.is_empty() {
             let browser = a.settings.browser.clone();
             a.login_browser(browser);
         }

@@ -17,18 +17,13 @@ impl App {
     }
 
     pub fn open_in_youtube(&mut self) {
-        let video = self.youtube_link();
-        let handoff = video.is_some();
-        let link = match video {
-            Some(link) => link,
-            None if cfg!(target_os = "android") => "https://www.youtube.com/feed/you".into(),
-            None => return,
+        let Some(link) = self.youtube_link() else {
+            return;
         };
         let serial = self.serial;
         let was_paused = self
             .watch
             .as_mut()
-            .filter(|_| handoff)
             .is_some_and(|w| std::mem::replace(&mut w.resume_paused, true));
         self.dialog = Dialog::None;
         self.task(
@@ -44,10 +39,9 @@ impl App {
                 .await?
             },
             move |a, result| match result {
-                Ok(()) if handoff && a.serial == serial => a.control(|p| p.pause()),
+                Ok(()) if a.serial == serial => a.control(|p| p.pause()),
                 Err(e) => {
-                    if handoff
-                        && a.serial == serial
+                    if a.serial == serial
                         && let Some(w) = &mut a.watch
                     {
                         w.resume_paused = was_paused;
@@ -159,6 +153,25 @@ impl App {
             move |a, r| a.session(r, name),
         );
     }
+    #[cfg(target_os = "android")]
+    pub fn login_google(&mut self) {
+        if self.working {
+            return;
+        }
+        self.working = true;
+        self.google_error = None;
+        let http = self.api.http.clone();
+        self.task(async move { OAuth::connect(&http).await }, |a, result| {
+            a.working = false;
+            match result {
+                Ok(Some(account)) => a.session(Ok(account), String::new()),
+                Ok(None) => {}
+                Err(error) => a.google_error = Some(error),
+            }
+        });
+    }
+
+    #[cfg(not(target_os = "android"))]
     pub fn login_oauth(&mut self) {
         if self.working {
             return;
@@ -178,11 +191,24 @@ impl App {
         match r {
             Ok(account) => match Api::new(account, &self.settings.lang) {
                 Ok(api) => {
+                    #[cfg(target_os = "android")]
+                    if let Some(google) = &api.account.oauth {
+                        if crate::android::call("googleRemember", &google.account).is_err() {
+                            self.google_error =
+                                Some("No se pudo guardar la cuenta en este teléfono.".into());
+                            return;
+                        }
+                        if self.api.account.web() {
+                            let _ = std::fs::remove_file(self.paths.tools.join("session.txt"));
+                        }
+                    }
+                    self.remote_subs = api.account.web();
                     self.api = api;
                     self.settings.browser = browser;
                     self.persist();
-                    self.remote_subs = true;
-                    self.dialog = Dialog::None;
+                    if matches!(self.dialog, Dialog::Session) {
+                        self.dialog = Dialog::None;
+                    }
                     self.reload();
                     self.message("Sesión conectada");
                 }
@@ -193,7 +219,28 @@ impl App {
     }
     pub fn logout(&mut self) {
         #[cfg(target_os = "android")]
-        let _ = std::fs::remove_file(self.paths.tools.join("session.txt"));
+        let google = self.api.account.oauth.clone();
+        self.clear_session();
+        #[cfg(target_os = "android")]
+        if let Some(grant) = google {
+            self.working = true;
+            self.task(async move {
+                tokio::task::spawn_blocking(move || crate::android::call("googleRevoke", &grant.account)).await?
+            }, |a, result| {
+                a.working = false;
+                if result.is_err() {
+                    a.message("La sesión se cerró en este teléfono. Para retirar también el permiso, entrá en tu cuenta de Google → Conexiones.");
+                }
+            });
+        }
+    }
+    fn clear_session(&mut self) {
+        #[cfg(target_os = "android")]
+        {
+            self.google_error = None;
+            let _ = crate::android::call("googleForget", "");
+            let _ = std::fs::remove_file(self.paths.tools.join("session.txt"));
+        }
         if let Ok(api) = Api::new(Account::default(), &self.settings.lang) {
             self.api = api;
             self.settings.browser.clear();
@@ -524,7 +571,7 @@ impl App {
                                 a.settings.browser.clear();
                                 a.persist();
                             }
-                            a.logout();
+                            a.clear_session();
                             a.message(v);
                         }
                         _ => a.message(v),
