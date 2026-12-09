@@ -11,6 +11,7 @@ import android.speech.RecognizerIntent;
 import android.util.Rational;
 import android.view.*;
 import android.widget.*;
+import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.media3.ui.PlayerView;
 import com.yausername.ffmpeg.FFmpeg;
 import com.yausername.youtubedl_android.YoutubeDL;
@@ -32,7 +33,7 @@ public final class MainActivity extends NativeActivity {
     private volatile String insets="0,0,0,0";
     private volatile boolean pinned;
     private boolean enteringPip;
-    private boolean openingYouTube;
+    private boolean openingBrowser;
     private final java.util.concurrent.atomic.AtomicReference<String> shared = new java.util.concurrent.atomic.AtomicReference<>("");
     private final Documents documents = new Documents(this);
     private final AppUpdates updates = new AppUpdates(this);
@@ -123,7 +124,7 @@ public final class MainActivity extends NativeActivity {
                     return google.token(grant.getString("account"),grant.optString("rejected"));
                 case "googleForget":google.forget();return "";
                 case "googleRevoke":google.revoke(arg);return "";
-                case "openYouTube":return openYouTube(Uri.parse(arg));
+                case "browserLibrary":return openBrowserLibrary(arg);
                 case "state":return PlaybackService.snapshot;
                 case "decoders":return decoders();
                 case "insets":return pinned?"pinned":insets;
@@ -157,27 +158,27 @@ public final class MainActivity extends NativeActivity {
         if(foreground)startForegroundService(i);
         else if(videoActive || PlaybackService.active!=null)startService(i);
     }
-    private String openYouTube(Uri uri) throws Exception {
-        if (!"https".equals(uri.getScheme()) || !"www.youtube.com".equals(uri.getHost()))
-            throw new IllegalArgumentException("Enlace de YouTube no válido");
+    private String openBrowserLibrary(String section) throws Exception {
+        if (!section.equals("channels") && !section.equals("playlists"))
+            throw new IllegalArgumentException("Sección de YouTube desconocida");
+        // The desktop URL redirects to m.youtube.com, which some browsers hand to the YouTube app.
+        Uri target = Uri.parse("https://m.youtube.com/feed/" + section);
         FutureTask<String> launch = new FutureTask<>(() -> {
-            Intent view = new Intent(Intent.ACTION_VIEW, uri);
-            openingYouTube = true;
+            // Resolve ordinary HTTPS browsing, not YouTube's verified app links.
+            // The selector is for Android only; the browser receives the actual feed URL.
+            Intent selector = new Intent(Intent.ACTION_VIEW, Uri.parse("https://"))
+                    .addCategory(Intent.CATEGORY_BROWSABLE);
+            CustomTabsIntent tab = new CustomTabsIntent.Builder().setShowTitle(true).build();
+            tab.intent.setSelector(selector);
+            openingBrowser = true;
             try {
-                try {
-                    startActivity(new Intent(view).setPackage("com.google.android.youtube"));
-                } catch (ActivityNotFoundException noApp) {
-                    startActivity(view);
-                }
-                PlaybackService service = PlaybackService.active;
-                if (service != null && service.player != null)
-                    service.player.pause();
+                tab.launchUrl(this, target);
                 return "";
             } catch (ActivityNotFoundException noBrowser) {
-                openingYouTube = false;
-                return "ERROR:No hay una aplicación que pueda abrir este enlace de YouTube.";
+                openingBrowser = false;
+                return "ERROR:No se encontró un navegador. Activá o instalá uno para ver tu cuenta.";
             } catch (RuntimeException error) {
-                openingYouTube = false;
+                openingBrowser = false;
                 throw error;
             }
         });
@@ -243,8 +244,8 @@ public final class MainActivity extends NativeActivity {
             if(!enterPictureInPictureMode(params()))enteringPip=false;
         }
     }
-    @Override protected void onResume(){super.onResume();openingYouTube=false;}
-    @Override protected void onUserLeaveHint(){super.onUserLeaveHint();if(!openingYouTube&&!google.prompting())enterPip();}
+    @Override protected void onResume(){super.onResume();openingBrowser=false;}
+    @Override protected void onUserLeaveHint(){super.onUserLeaveHint();if(!openingBrowser&&!google.prompting())enterPip();}
     @Override public void onPictureInPictureModeChanged(boolean pip,Configuration c){
         super.onPictureInPictureModeChanged(pip,c);pinned=pip;enteringPip=false;place();
     }

@@ -3,7 +3,7 @@ mod playback;
 mod updates;
 use crate::{
     account::Account,
-    api::Api,
+    api::{Api, LibraryFeed},
     data::*,
     db::Db,
     downloads::{Download, Queue},
@@ -207,6 +207,7 @@ impl App {
                 Some("No se pudo leer la cuenta guardada. Volvé a conectarla.".into()),
             ),
         };
+        let remote_subs = cfg!(target_os = "android") && account.active();
         let api = Api::new(account, &settings.lang)?;
         let images = Images::new(paths.cache.clone(), api.http.clone(), rt.handle().clone());
         let queue = Queue::new(paths.clone(), ctx.clone(), &rt)?;
@@ -253,7 +254,7 @@ impl App {
             lists: vec![],
             jobs: vec![],
             status_filter: String::new(),
-            remote_subs: false,
+            remote_subs,
             playing_list: vec![],
             sequence: 0,
             repeat: false,
@@ -409,7 +410,8 @@ impl App {
             }
             _ => {}
         }
-        let channels = if route == Route::Subscriptions {
+        let remote = self.remote_subs && api.account.active();
+        let channels = if route == Route::Subscriptions && !remote {
             match self.db.channels() {
                 Ok(v) => v,
                 Err(e) => {
@@ -420,20 +422,17 @@ impl App {
         } else {
             vec![]
         };
-        let remote = self.remote_subs;
         self.fetch(
             async move {
+                if let Some(feed) = LibraryFeed::for_route(&route, remote) {
+                    return api.library_page(feed, "").await;
+                }
                 match route {
                     Route::Home => api.home().await,
                     Route::Search(q, f) => api.search(&q, &f).await,
                     Route::Shorts => api.shorts().await,
                     Route::Channel(id, tab) => api.channel(&id, &tab).await,
-                    Route::RemoteList(id) => api.playlist(&id).await,
-                    Route::Subscriptions if remote && api.account.web() => {
-                        api.feed("subscriptions").await
-                    }
                     Route::Subscriptions => api.local_subs(channels).await,
-                    Route::Lists => api.own_lists().await,
                     Route::Notifications => api.notifications().await,
                     _ => Ok(Page::default()),
                 }
@@ -495,7 +494,18 @@ impl App {
         }
         let path = self.page.next_path.clone();
         let (api, t) = (self.api.clone(), self.page.next.clone());
-        self.fetch(async move { api.more(&path, &t).await }, true);
+        let route = self.route.clone();
+        let remote = self.remote_subs && api.account.active();
+        self.fetch(
+            async move {
+                if let Some(feed) = LibraryFeed::for_route(&route, remote) {
+                    api.library_page(feed, &t).await
+                } else {
+                    api.more(&path, &t).await
+                }
+            },
+            true,
+        );
     }
     pub fn category(&mut self, name: &str, token: &str) {
         self.epoch += 1;
@@ -543,7 +553,10 @@ impl App {
         self.playing_list.clear();
         match c.kind {
             Kind::Channel => self.navigate(Route::Channel(c.id, "videos".into())),
-            Kind::Playlist => self.navigate(Route::RemoteList(c.id)),
+            Kind::Playlist => self.navigate(Route::RemoteList {
+                id: c.id,
+                title: c.title,
+            }),
             Kind::Video => self.open_video(c, None),
             Kind::Short => {
                 self.navigate(Route::Shorts);

@@ -3,6 +3,22 @@ use crate::{account::OAuth, resources};
 use anyhow::{Context, ensure};
 use rusqlite::params;
 impl App {
+    #[cfg(target_os = "android")]
+    pub fn open_browser_library(&self, section: &'static str) {
+        self.task(
+            async move {
+                tokio::task::spawn_blocking(move || crate::android::call("browserLibrary", section))
+                    .await?
+            },
+            |a, result| {
+                if let Err(error) = result {
+                    a.message(error);
+                }
+            },
+        );
+    }
+
+    #[cfg(not(target_os = "android"))]
     pub fn youtube_link(&self) -> Option<String> {
         let w = self.watch.as_ref()?;
         if !matches!(self.route, Route::Watch(_) | Route::Shorts) || w.file.is_some() {
@@ -16,6 +32,7 @@ impl App {
         w.card.public_video_link(pos)
     }
 
+    #[cfg(not(target_os = "android"))]
     pub fn open_in_youtube(&mut self) {
         let Some(link) = self.youtube_link() else {
             return;
@@ -29,9 +46,6 @@ impl App {
         self.task(
             async move {
                 tokio::task::spawn_blocking(move || -> Result<()> {
-                    #[cfg(target_os = "android")]
-                    crate::android::call("openYouTube", &link)?;
-                    #[cfg(not(target_os = "android"))]
                     webbrowser::open(&link)
                         .context("No se pudo abrir el navegador predeterminado")?;
                     Ok(())
@@ -202,7 +216,7 @@ impl App {
                             let _ = std::fs::remove_file(self.paths.tools.join("session.txt"));
                         }
                     }
-                    self.remote_subs = api.account.web();
+                    self.remote_subs = api.account.active();
                     self.api = api;
                     self.settings.browser = browser;
                     self.persist();

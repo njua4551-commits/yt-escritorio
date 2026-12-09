@@ -249,7 +249,7 @@ fn compact_header(a: &mut App, ui: &mut Ui) {
     ui.horizontal_centered(|ui| {
         if matches!(
             a.route,
-            Route::Watch(_) | Route::Channel(_, _) | Route::RemoteList(_) | Route::List(_)
+            Route::Watch(_) | Route::Channel(_, _) | Route::RemoteList { .. } | Route::List(_)
         ) && icon(ui, ic::ARROW_LEFT, "Volver").clicked()
         {
             a.back();

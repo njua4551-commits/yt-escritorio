@@ -1,5 +1,5 @@
 use super::{Api, renderers::*};
-use crate::data::{Action, Card, Kind, Page};
+use crate::data::Action;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Method;
@@ -253,44 +253,6 @@ impl Api {
             .await?;
         }
         Ok(())
-    }
-    pub async fn own_lists(&self) -> Result<Page> {
-        if let Some(o) = &self.account.oauth {
-            let mut p = Page::default();
-            let mut t = String::new();
-            loop {
-                let v = o
-                    .call(
-                        &self.http,
-                        Method::GET,
-                        "playlists",
-                        &[
-                            ("part", "snippet"),
-                            ("mine", "true"),
-                            ("maxResults", "50"),
-                            ("pageToken", &t),
-                        ],
-                        None,
-                    )
-                    .await?;
-                for i in v["items"].as_array().into_iter().flatten() {
-                    p.items.push(Card {
-                        id: s(&i["id"]),
-                        title: s(&i["snippet"]["title"]),
-                        kind: Kind::Playlist,
-                        thumb: s(&i["snippet"]["thumbnails"]["medium"]["url"]),
-                        ..Default::default()
-                    });
-                }
-                t = s(&v["nextPageToken"]);
-                if t.is_empty() {
-                    break;
-                }
-            }
-            Ok(p)
-        } else {
-            self.feed("playlists").await
-        }
     }
     pub async fn report_reasons(&self) -> Result<Vec<(String, String)>> {
         let o = self.account.oauth.as_ref().context(

@@ -126,10 +126,6 @@ impl Player {
         call("toggle", "")?;
         Ok(())
     }
-    pub fn pause(&self) -> Result<()> {
-        call("pause", "")?;
-        Ok(())
-    }
     pub fn set_resume(&mut self, volume: f64, paused: bool) -> Result<()> {
         self.volume = volume;
         self.paused = paused;

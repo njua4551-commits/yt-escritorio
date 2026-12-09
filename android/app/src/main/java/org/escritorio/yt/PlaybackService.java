@@ -84,7 +84,6 @@ public final class PlaybackService extends Service {
             switch(op){
                 case "quit":finishPlayback();break;
                 case "stop":if(Long.parseLong(arg)==serial)finishPlayback();break;
-                case "pause":if(player!=null)player.pause();break;
                 case "toggle":if(player.getPlayWhenReady())player.pause();else{if(player.getPlaybackState()==Player.STATE_ENDED)player.seekTo(0);player.play();}break;
                 case "volume":player.setVolume(Float.parseFloat(arg)/100f);break;
                 case "seek":player.seekTo(Math.max(0,Math.round(Double.parseDouble(arg)*1000)));break;

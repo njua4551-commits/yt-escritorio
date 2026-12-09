@@ -2,7 +2,7 @@ use super::*;
 use crate::downloads::Download;
 use egui_extras::{Column, TableBuilder};
 pub fn lists(a: &mut App, ui: &mut Ui) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.heading("Playlists");
         if pill(ui, format!("{}  Crear playlist", ic::PLUS), false).clicked() {
             a.input.clear();
@@ -11,6 +11,14 @@ pub fn lists(a: &mut App, ui: &mut Ui) {
     });
     ui.add_space(8.);
     ScrollArea::vertical().show(ui, |ui| {
+        #[cfg(target_os = "android")]
+        if !a.api.account.active()
+            && ui
+                .add(Button::new("Ver mis playlists en el navegador").min_size(vec2(0., 48.)))
+                .clicked()
+        {
+            a.open_browser_library("playlists");
+        }
         for l in a.lists.clone() {
             ui.horizontal(|ui| {
                 let glyph = match l.system.as_str() {
@@ -52,15 +60,21 @@ pub fn lists(a: &mut App, ui: &mut Ui) {
                         }
                     });
                 }
-                if a.api.account.web()
-                    && let Some(id) = l.remote.clone().or_else(|| match l.system.as_str() {
-                        "later" => Some("WL".into()),
-                        "liked" => Some("LL".into()),
-                        _ => None,
-                    })
+                if a.api.account.active()
+                    && let Some(id) =
+                        l.remote
+                            .as_deref()
+                            .or(match (a.api.account.web(), l.system.as_str()) {
+                                (true, "later") => Some("WL"),
+                                (true, "liked") => Some("LL"),
+                                _ => None,
+                            })
                     && ui.link("Ver en la cuenta").clicked()
                 {
-                    a.navigate(Route::RemoteList(id));
+                    a.navigate(Route::RemoteList {
+                        id: id.to_owned(),
+                        title: l.name.clone(),
+                    });
                 }
             });
             ui.separator();
@@ -76,12 +90,21 @@ pub fn lists(a: &mut App, ui: &mut Ui) {
             }
             if a.page_busy {
                 ui.spinner();
-            }
-            if !a.page_error.is_empty() {
+            } else if !a.page_error.is_empty() {
                 ui.label(&a.page_error);
                 if ui.button("Reintentar").clicked() {
-                    a.reload();
+                    if a.page.next.is_empty() {
+                        a.reload();
+                    } else {
+                        a.more();
+                    }
                 }
+            } else if !a.page.next.is_empty() {
+                if ui.button("Cargar más playlists").clicked() {
+                    a.more();
+                }
+            } else if a.page.items.is_empty() {
+                small(ui, "YouTube no devolvió playlists para esta cuenta.");
             }
         }
     });

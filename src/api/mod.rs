@@ -1,5 +1,7 @@
 mod actions;
 mod comments;
+mod library;
+pub use library::LibraryFeed;
 pub mod renderers;
 use crate::{account::Account, data::*};
 use anyhow::{Context, Result, bail, ensure};

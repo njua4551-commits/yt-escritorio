@@ -707,6 +707,12 @@ fn comments(a: &mut App, ui: &mut Ui) {
         return;
     }
     if !a.api.account.active() {
+        #[cfg(target_os = "android")]
+        small(
+            ui,
+            "No se puede comentar aquí sin una cuenta conectada a la app.",
+        );
+        #[cfg(not(target_os = "android"))]
         ui.horizontal_wrapped(|ui| {
             if a.youtube_link().is_some()
                 && ui
@@ -866,10 +872,16 @@ fn comment(a: &mut App, ui: &mut Ui, c: &Comment) {
             }
             ui.label(job);
             ui.horizontal(|ui| {
-                if pill(ui, format!("{} {}", ic::THUMBS_UP, c.likes), c.liked).clicked() {
+                if cfg!(target_os = "android") && !a.api.account.web() {
+                    if !c.likes.is_empty() {
+                        small(ui, &format!("{} {}", ic::THUMBS_UP, c.likes));
+                    }
+                } else if pill(ui, format!("{} {}", ic::THUMBS_UP, c.likes), c.liked).clicked() {
                     a.comment_like(c.clone());
                 }
-                if ui.small_button("Responder").clicked() {
+                if (!cfg!(target_os = "android") || a.api.account.active())
+                    && ui.small_button("Responder").clicked()
+                {
                     if a.api.account.active() {
                         if let Some(w) = &mut a.watch {
                             w.replying = Some(c.clone());

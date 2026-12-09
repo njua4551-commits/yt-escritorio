@@ -98,6 +98,7 @@ impl Card {
         };
         format!("https://www.youtube.com/{path}{}", self.id)
     }
+    #[cfg(not(target_os = "android"))]
     pub fn public_video_link(&self, position: f64) -> Option<String> {
         if !self.local_source.is_empty()
             || !matches!(self.kind, Kind::Video | Kind::Short)
@@ -176,7 +177,7 @@ pub enum Route {
     Shorts,
     Watch(String),
     Channel(String, String),
-    RemoteList(String),
+    RemoteList { id: String, title: String },
     Lists,
     List(i64),
     Subscriptions,

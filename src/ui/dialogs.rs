@@ -126,6 +126,8 @@ fn session(a: &mut App, ui: &mut Ui) {
 
 #[cfg(any(target_os = "android", test))]
 enum MobileSignIn {
+    Subscriptions,
+    Playlists,
     Google,
     Import,
     Skip,
@@ -134,17 +136,27 @@ enum MobileSignIn {
 #[cfg(any(target_os = "android", test))]
 fn mobile_sign_in(ui: &mut Ui, error: Option<&str>) -> Option<MobileSignIn> {
     let mut action = None;
-    ui.label("Elegí tu cuenta de Google para comentar y dar Me gusta desde esta app.");
+    ui.label("Usá la cuenta que ya tenés en tu navegador. Elegí qué querés ver en una pestaña de YouTube.");
     if ui
-        .add(Button::new("Iniciar sesión con Google").min_size(vec2(ui.available_width(), 48.)))
+        .add(Button::new("Mis suscripciones").min_size(vec2(ui.available_width(), 48.)))
         .clicked()
     {
-        action = Some(MobileSignIn::Google);
+        action = Some(MobileSignIn::Subscriptions);
+    }
+    if ui
+        .add(Button::new("Mis playlists").min_size(vec2(ui.available_width(), 48.)))
+        .clicked()
+    {
+        action = Some(MobileSignIn::Playlists);
     }
     if let Some(error) = error {
         ui.label(error);
     }
-    CollapsingHeader::new("Otras opciones").show(ui, |ui| {
+    CollapsingHeader::new("Conectar dentro de YT Escritorio").show(ui, |ui| {
+        small(ui, "El acceso con Google requiere que el distribuidor registre la app. La sesión del navegador funciona por separado.");
+        if ui.add(Button::new("Iniciar sesión con Google").min_size(vec2(0., 48.))).clicked() {
+            action = Some(MobileSignIn::Google);
+        }
         small(
             ui,
             "Si ya tenés un archivo de sesión de YouTube, podés importarlo en este teléfono.",
@@ -191,6 +203,8 @@ fn session(a: &mut App, ui: &mut Ui) {
         }
     } else {
         match mobile_sign_in(ui, a.google_error.as_deref()) {
+            Some(MobileSignIn::Subscriptions) => a.open_browser_library("channels"),
+            Some(MobileSignIn::Playlists) => a.open_browser_library("playlists"),
             Some(MobileSignIn::Google) => a.login_google(),
             Some(MobileSignIn::Import) => {
                 a.google_error = None;

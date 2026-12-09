@@ -160,17 +160,29 @@ pub fn view(a: &mut App, ui: &mut Ui) {
             }
             Route::Subscriptions => {
                 ui.heading("Suscripciones");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if chip(ui, "En este equipo", !a.remote_subs).clicked() {
                         a.remote_subs = false;
                         a.reload();
                     }
-                    if a.api.account.web() && chip(ui, "Cuenta de YouTube", a.remote_subs).clicked()
+                    if a.api.account.active()
+                        && chip(ui, "Cuenta de YouTube", a.remote_subs).clicked()
                     {
                         a.remote_subs = true;
                         a.reload();
                     }
                 });
+                #[cfg(target_os = "android")]
+                if !a.api.account.active()
+                    && ui
+                        .add(
+                            Button::new("Ver mis suscripciones en el navegador")
+                                .min_size(vec2(0., 48.)),
+                        )
+                        .clicked()
+                {
+                    a.open_browser_library("channels");
+                }
                 if !a.page.note.is_empty() {
                     small(ui, &a.page.note);
                 }
@@ -199,12 +211,13 @@ pub fn view(a: &mut App, ui: &mut Ui) {
                 ui.heading(name);
                 list_controls(a, ui);
             }
-            Route::RemoteList(_) => {
-                ui.heading(if a.page.title.is_empty() {
-                    "Playlist"
-                } else {
-                    &a.page.title
-                });
+            Route::RemoteList { title, .. } => {
+                ui.heading(
+                    [a.page.title.as_str(), title.as_str()]
+                        .into_iter()
+                        .find(|s| !s.is_empty())
+                        .unwrap_or("Playlist"),
+                );
                 list_controls(a, ui);
             }
             Route::Notifications => {
@@ -282,6 +295,10 @@ pub fn page_status(a: &mut App, ui: &mut Ui) {
                 "Todavía no viste videos",
                 "Los videos que mires aparecen acá con su progreso.",
             ),
+            Route::Subscriptions if a.remote_subs => (
+                "No hay suscripciones para mostrar",
+                "YouTube no devolvió elementos para esta cuenta.",
+            ),
             Route::Subscriptions => (
                 "Tus canales, en orden cronológico",
                 "Suscribite desde un video o importá tus canales en Ajustes.",
@@ -290,7 +307,7 @@ pub fn page_status(a: &mut App, ui: &mut Ui) {
                 "No hay notificaciones",
                 "Las novedades de tu cuenta aparecen acá.",
             ),
-            Route::List(_) | Route::RemoteList(_) => (
+            Route::List(_) | Route::RemoteList { .. } => (
                 "Esta playlist está vacía",
                 "Guardá videos desde el botón Guardar.",
             ),
@@ -407,7 +424,7 @@ fn rows(a: &mut App, ui: &mut Ui) {
     }
     if let Some(index) = open {
         let card = &a.page.items[index];
-        if matches!(a.route, Route::List(_) | Route::RemoteList(_))
+        if matches!(a.route, Route::List(_) | Route::RemoteList { .. })
             && matches!(card.kind, Kind::Video | Kind::Short)
         {
             a.start_list(index, false);
