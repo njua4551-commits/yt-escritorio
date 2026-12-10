@@ -13,6 +13,10 @@ use tokio::sync::Mutex;
 pub enum ExtractError {
     #[error("YouTube pide verificar la sesión. Importá tu sesión en Ajustes y reintentá.")]
     Session,
+    #[error(
+        "Solo para miembros de este canal. Para verlo, conectá un navegador con una membresía activa de este canal."
+    )]
+    MembersOnly,
     #[error("El extractor tardó demasiado en responder.")]
     Timeout,
     #[error("yt-dlp: {0}")]
@@ -140,8 +144,9 @@ impl Extractor {
             return Ok(media.clone());
         }
         let mut last = String::new();
+        let mut members_only = false;
         for (client, cookies) in [(None, ""), (Some("web_safari"), ""), (None, browser)] {
-            if client.is_none() && cookies.is_empty() && !last.is_empty() {
+            if cookies.is_empty() && (members_only || (client.is_none() && !last.is_empty())) {
                 continue;
             }
             let mut cmd = ytdlp(p)?;
@@ -175,14 +180,21 @@ impl Extractor {
                 .last()
                 .unwrap_or("El extractor falló")
                 .to_owned();
-            if !["403", "Sign in", "bot", "age", "members", "format"]
-                .iter()
-                .any(|s| last.contains(s))
+            let reason = last.to_lowercase();
+            members_only = reason.contains("members-only content")
+                || reason.contains("members on level")
+                || reason.contains("exclusivo para miembros");
+            if !members_only
+                && !["403", "Sign in", "bot", "age", "members", "format"]
+                    .iter()
+                    .any(|s| last.contains(s))
             {
                 break;
             }
         }
-        if last.contains("Sign in") || last.contains("not a bot") {
+        if members_only {
+            bail!(ExtractError::MembersOnly);
+        } else if last.contains("Sign in") || last.contains("not a bot") {
             bail!(ExtractError::Session);
         }
         bail!(ExtractError::Other(last))
@@ -207,6 +219,7 @@ fn parse(v: &V) -> Result<Media> {
             .unwrap_or_default(),
         date: string(v, "upload_date"),
         live: v["is_live"].as_bool().unwrap_or(false),
+        members_only: v["availability"] == "subscriber_only",
         ..Default::default()
     };
     let mut formats = Vec::new();

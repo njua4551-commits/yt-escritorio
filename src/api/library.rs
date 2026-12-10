@@ -8,6 +8,7 @@ use serde_json::Value;
 pub enum LibraryFeed<'a> {
     Subscriptions,
     Playlists,
+    Liked,
     Videos(&'a str),
 }
 
@@ -16,6 +17,7 @@ impl<'a> LibraryFeed<'a> {
         match route {
             Route::Subscriptions if account_subs => Some(Self::Subscriptions),
             Route::Lists => Some(Self::Playlists),
+            Route::RemoteList { id, .. } if id == "LL" => Some(Self::Liked),
             Route::RemoteList { id, .. } => Some(Self::Videos(id)),
             _ => None,
         }
@@ -27,6 +29,7 @@ impl<'a> LibraryFeed<'a> {
         let (kind, id) = match self {
             Self::Subscriptions => (Kind::Channel, &resource["channelId"]),
             Self::Playlists => (Kind::Playlist, &item["id"]),
+            Self::Liked => (Kind::Video, &item["id"]),
             Self::Videos(_) => (Kind::Video, &resource["videoId"]),
         };
         let id = id.as_str().filter(|id| valid_id(id))?;
@@ -43,7 +46,7 @@ impl<'a> LibraryFeed<'a> {
         };
         match self {
             Self::Subscriptions => card.avatar = card.thumb.clone(),
-            Self::Playlists => {
+            Self::Playlists | Self::Liked => {
                 card.channel = s(&snippet["channelTitle"]);
                 card.channel_id = s(&snippet["channelId"]);
             }
@@ -76,6 +79,7 @@ impl Api {
             return match feed {
                 LibraryFeed::Subscriptions => self.feed("subscriptions").await,
                 LibraryFeed::Playlists => self.feed("playlists").await,
+                LibraryFeed::Liked => self.playlist("LL").await,
                 LibraryFeed::Videos(id) => self.playlist(id).await,
             };
         };
@@ -88,6 +92,10 @@ impl Api {
             LibraryFeed::Playlists => {
                 params.push(("mine", "true"));
                 "playlists"
+            }
+            LibraryFeed::Liked => {
+                params.push(("myRating", "like"));
+                "videos"
             }
             LibraryFeed::Videos(id) => {
                 ensure!(valid_id(id), "ID de playlist no válido");
@@ -131,6 +139,12 @@ mod tests {
             (
                 LibraryFeed::Videos(playlist),
                 json!({"id":"playlist-item-id","snippet":{"resourceId":{"videoId":video}}}),
+                Kind::Video,
+                video,
+            ),
+            (
+                LibraryFeed::Liked,
+                json!({"id":video,"snippet":{"channelId":channel}}),
                 Kind::Video,
                 video,
             ),

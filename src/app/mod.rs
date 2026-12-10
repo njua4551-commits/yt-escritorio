@@ -1,3 +1,4 @@
+mod history;
 mod library;
 mod playback;
 mod updates;
@@ -33,6 +34,7 @@ pub struct Thread {
 pub struct Watching {
     pub card: Card,
     pub info: WatchInfo,
+    rating_revision: u64,
     pub media: Option<Arc<Media>>,
     pub error: String,
     pub info_error: String,
@@ -43,6 +45,7 @@ pub struct Watching {
     pub retried: bool,
     pub started: bool,
     pub finished: bool,
+    played: bool,
     pub loading_since: Option<Instant>,
     pub quality: u32,
     pub caption: String,
@@ -75,12 +78,14 @@ impl Watching {
             },
             file,
             info: Default::default(),
+            rating_revision: 0,
             media: None,
             error: String::new(),
             info_error: String::new(),
             retried: false,
             started: false,
             finished: false,
+            played: false,
             loading_since: None,
             comments: Default::default(),
             sort: String::new(),
@@ -122,6 +127,7 @@ pub struct App {
     pub images: Images,
     pub queue: Queue,
     pub extractor: Extractor,
+    history_sync: Option<history::HistorySync>,
     resolution: Option<tokio::task::AbortHandle>,
     prefetch: Option<(String, tokio::task::AbortHandle)>,
     pub player: Option<Player>,
@@ -154,6 +160,7 @@ pub struct App {
     pub jobs: Vec<Download>,
     pub status_filter: String,
     pub remote_subs: bool,
+    pub remote_history: bool,
     pub playing_list: Vec<Card>,
     pub sequence: usize,
     pub repeat: bool,
@@ -202,6 +209,7 @@ impl App {
             images,
             queue,
             extractor: Default::default(),
+            history_sync: None,
             resolution: None,
             prefetch: None,
             player: None,
@@ -234,6 +242,7 @@ impl App {
             jobs: vec![],
             status_filter: String::new(),
             remote_subs: false,
+            remote_history: false,
             playing_list: vec![],
             sequence: 0,
             repeat: false,
@@ -362,7 +371,7 @@ impl App {
                 self.start_video(card, None);
                 return;
             }
-            Route::History => {
+            Route::History if !self.remote_history => {
                 self.page.items = self.history.iter().map(|h| h.card.clone()).collect();
                 return;
             }
@@ -408,6 +417,7 @@ impl App {
                     Route::Shorts => api.shorts().await,
                     Route::Channel(id, tab) => api.channel(&id, &tab).await,
                     Route::Subscriptions => api.local_subs(channels).await,
+                    Route::History => api.watch_history().await,
                     Route::Notifications => api.notifications().await,
                     _ => Ok(Page::default()),
                 }

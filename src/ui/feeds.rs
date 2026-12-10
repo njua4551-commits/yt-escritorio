@@ -82,6 +82,7 @@ pub fn view(a: &mut App, ui: &mut Ui) {
                                                 &h.card,
                                                 204.,
                                                 (h.pos / h.duration) as f32,
+                                                &a.settings.lang,
                                             ) {
                                                 a.open(h.card);
                                             }
@@ -178,14 +179,48 @@ pub fn view(a: &mut App, ui: &mut Ui) {
                 ui.add_space(8.);
             }
             Route::History => {
-                ui.horizontal(|ui| {
-                    ui.heading("Historial");
-                    if !a.history.is_empty() && pill(ui, "Borrar historial", false).clicked() {
-                        a.dialog = Dialog::ClearHistory;
+                let en = a.settings.lang == "en";
+                ui.heading(if en { "Watch history" } else { "Historial" });
+                ui.horizontal_wrapped(|ui| {
+                    if chip(
+                        ui,
+                        if en { "On this PC" } else { "En este equipo" },
+                        !a.remote_history,
+                    )
+                    .clicked()
+                    {
+                        a.remote_history = false;
+                        a.reload();
                     }
-                    if a.api.account.web() && pill(ui, "Historial de YouTube", false).clicked() {
-                        let api = a.api.clone();
-                        a.fetch(async move { api.feed("history").await }, false);
+                    if a.api.account.web()
+                        && chip(
+                            ui,
+                            if en {
+                                "YouTube account"
+                            } else {
+                                "Cuenta de YouTube"
+                            },
+                            a.remote_history,
+                        )
+                        .clicked()
+                    {
+                        a.remote_history = true;
+                        a.reload();
+                    }
+                    if !a.remote_history
+                        && !a.history.is_empty()
+                        && pill(
+                            ui,
+                            if en {
+                                "Clear local history"
+                            } else {
+                                "Borrar historial local"
+                            },
+                            false,
+                        )
+                        .clicked()
+                    {
+                        a.dialog = Dialog::ClearHistory;
                     }
                 });
                 ui.add_space(8.);
@@ -280,6 +315,10 @@ pub fn page_status(a: &mut App, ui: &mut Ui) {
         }
     } else if a.page.items.is_empty() {
         let (t, d) = match a.route {
+            Route::History if a.remote_history => (
+                "No hay videos en el historial de YouTube",
+                "Si pausaste el historial en YouTube, los videos nuevos no se guardan en la cuenta.",
+            ),
             Route::History => (
                 "Todavía no viste videos",
                 "Los videos que mires aparecen acá con su progreso.",
@@ -318,6 +357,7 @@ fn grid(a: &mut App, ui: &mut Ui) {
             card,
             width,
             progress(&a.history, &card.id),
+            &a.settings.lang,
         ) {
             open = Some(card.clone());
         }
@@ -381,12 +421,20 @@ fn rows(a: &mut App, ui: &mut Ui) {
                 vec2(width, w * 9. / 16.),
                 Layout::top_down(Align::Min),
                 |ui| {
-                    if row(ui, &mut a.images, c, w, progress(&a.history, &c.id)) {
+                    if row(
+                        ui,
+                        &mut a.images,
+                        c,
+                        w,
+                        progress(&a.history, &c.id),
+                        &a.settings.lang,
+                    ) {
                         open = Some(index);
                     }
                 },
             );
-            if matches!(a.route, Route::History | Route::List(_)) {
+            if (a.route == Route::History && !a.remote_history) || matches!(a.route, Route::List(_))
+            {
                 if icon(ui, ic::X, "Quitar").clicked() {
                     remove = Some(c.clone());
                 }

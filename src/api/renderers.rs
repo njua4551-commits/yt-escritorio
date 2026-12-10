@@ -111,6 +111,15 @@ pub fn page(v: &V) -> Page {
     visit(v, &mut p, &mut seen);
     p
 }
+fn members_badge(b: &V) -> bool {
+    b.get("badgeStyle")
+        .or_else(|| b.get("style"))
+        .and_then(V::as_str)
+        .is_some_and(|style| style.ends_with("_MEMBERS_ONLY"))
+        || b["iconName"] == "SPONSORSHIP_STAR"
+        || b["icon"]["iconType"] == "SPONSORSHIP_STAR"
+}
+
 fn card(k: &str, v: &V) -> Option<Card> {
     let mut c = Card::default();
     match k {
@@ -160,6 +169,10 @@ fn card(k: &str, v: &V) -> Option<Card> {
             c.live = nodes(&v["badges"], "style")
                 .iter()
                 .any(|v| v.as_str() == Some("BADGE_STYLE_TYPE_LIVE_NOW"));
+            c.members_only = matches!(c.kind, Kind::Video | Kind::Short)
+                && nodes(&v["badges"], "metadataBadgeRenderer")
+                    .into_iter()
+                    .any(members_badge);
         }
         "shortsLockupViewModel" => {
             c.kind = Kind::Short;
@@ -167,6 +180,10 @@ fn card(k: &str, v: &V) -> Option<Card> {
             c.title = text(&v["overlayMetadata"]["primaryText"]);
             c.views = text(&v["overlayMetadata"]["secondaryText"]);
             c.thumb = thumb(&v["thumbnailViewModel"]);
+            c.members_only = nodes(&v["thumbnailViewModel"], "thumbnailBadgeViewModel")
+                .into_iter()
+                .chain(nodes(&v["overlayMetadata"], "badgeViewModel"))
+                .any(members_badge);
         }
         "lockupViewModel" => {
             c.kind = match v["contentType"].as_str()? {
@@ -187,7 +204,16 @@ fn card(k: &str, v: &V) -> Option<Card> {
             c.date = text(&rows[1]["metadataParts"][1]["text"]);
             c.thumb = thumb(&v["contentImage"]);
             c.avatar = thumb(&m["image"]);
-            let badge = first(&v["contentImage"], "thumbnailBadgeViewModel");
+            let badges = nodes(&v["contentImage"], "thumbnailBadgeViewModel");
+            c.members_only = c.kind == Kind::Video
+                && (nodes(rows, "badgeViewModel")
+                    .into_iter()
+                    .chain(badges.iter().copied())
+                    .any(members_badge));
+            let badge = badges
+                .into_iter()
+                .find(|b| !members_badge(b))
+                .unwrap_or(&V::Null);
             c.duration = text(&badge["text"]);
             c.live = badge["badgeStyle"].as_str().unwrap_or("").contains("LIVE");
         }
@@ -245,6 +271,23 @@ pub fn channel(v: &V, id: &str) -> Channel {
     }
     o
 }
+pub(super) fn watch_rating(v: &V) -> Option<Rating> {
+    let primary = first(v, "videoPrimaryInfoRenderer");
+    let button = first(&primary["videoActions"], "likeButtonViewModel");
+    let inline = first(button, "likeStatusEntity");
+    let key = inline["key"]
+        .as_str()
+        .or_else(|| first(button, "likeStatusEntityKey").as_str());
+    let update = key.and_then(|key| {
+        nodes(&v["frameworkUpdates"], "likeStatusEntity")
+            .into_iter()
+            .find(|entity| entity["key"].as_str() == Some(key))
+    });
+    update.unwrap_or(inline)["likeStatus"]
+        .as_str()
+        .and_then(Rating::parse)
+}
+
 pub fn watch_info(v: &V) -> WatchInfo {
     let primary = first(v, "videoPrimaryInfoRenderer");
     let secondary = first(v, "videoSecondaryInfoRenderer");
@@ -264,7 +307,8 @@ pub fn watch_info(v: &V) -> WatchInfo {
         comments: token(section),
         owner: owner(v),
         likes: text(&button["title"]),
-        rating: s(&first(v, "likeStatusEntity")["likeStatus"]),
+        rating: watch_rating(v),
+        rating_error: String::new(),
         description: text(
             secondary
                 .get("attributedDescription")
@@ -273,5 +317,55 @@ pub fn watch_info(v: &V) -> WatchInfo {
         date: text(&primary["dateText"]),
         title: text(&primary["title"]),
         views: text(&first(primary, "videoViewCountRenderer")["viewCount"]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn rating_belongs_to_the_video_button_and_unknown_is_not_an_unlike() {
+        let mut doc = json!({
+            "videoPrimaryInfoRenderer": {"videoActions": {"likeButtonViewModel": {
+                "likeStatusEntity": {"key":"video-vote","likeStatus":"INDIFFERENT"}
+            }}},
+            "frameworkUpdates":{"mutations":[
+                {"likeStatusEntity":{"key":"other-vote","likeStatus":"DISLIKE"}},
+                {"likeStatusEntity":{"key":"video-vote","likeStatus":"LIKE"}}
+            ]}
+        });
+        assert_eq!(watch_rating(&doc), Some(Rating::Like));
+        doc["frameworkUpdates"] = V::Null;
+        assert_eq!(watch_rating(&doc), Some(Rating::None));
+        doc["videoPrimaryInfoRenderer"] = V::Null;
+        assert_eq!(watch_rating(&doc), None);
+    }
+
+    #[test]
+    fn membership_uses_video_badges_not_titles_or_channel_badges() {
+        let legacy = json!({"videoId":"member-test","badges":[{"metadataBadgeRenderer":{
+            "style":"BADGE_STYLE_TYPE_MEMBERS_ONLY"
+        }}]});
+        assert!(card("videoRenderer", &legacy).unwrap().members_only);
+        let mut lockup = json!({"contentId":"member-test","contentType":"LOCKUP_CONTENT_TYPE_VIDEO",
+            "metadata":{"lockupMetadataViewModel":{"title":{"content":"Solo miembros"},
+            "metadata":{"contentMetadataViewModel":{"metadataRows":[{"badges":[{"badgeViewModel":{
+                "badgeStyle":"BADGE_MEMBERS_ONLY","iconName":"SPONSORSHIP_STAR"
+            }}]}]}}}},
+            "contentImage":{"thumbnailBadgeViewModel":{"text":"4:32"}}
+        });
+        let item = card("lockupViewModel", &lockup).unwrap();
+        assert!(item.members_only);
+        assert_eq!(item.duration, "4:32");
+        lockup["metadata"]["lockupMetadataViewModel"]["metadata"] = V::Null;
+        assert!(!card("lockupViewModel", &lockup).unwrap().members_only);
+        assert!(!card("channelRenderer", &legacy).unwrap().members_only);
+        assert!(
+            !serde_json::from_value::<Card>(json!({"title":"Solo miembros"}))
+                .unwrap()
+                .members_only
+        );
     }
 }

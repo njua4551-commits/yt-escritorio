@@ -1,31 +1,121 @@
-use super::{Api, renderers::*};
-use crate::data::Action;
+use super::{Api, check_browser_session, renderers::*};
+use crate::data::{Action, Paths, Rating, valid_id, watch};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Method;
 use serde_json::{Value as V, json};
 
 impl Api {
-    pub async fn rate(&self, id: &str, rating: &str) -> Result<()> {
+    pub async fn record_watch(&self, paths: &Paths, id: &str) -> Result<()> {
+        use std::{process::Stdio, time::Duration};
+        ensure!(valid_id(id) && id.len() == 11, "ID de video no válido");
+        let cookies = self.account.youtube_cookie_file()?;
+        let mut command = crate::resources::ytdlp(paths)?;
+        command
+            .args([
+                "--no-playlist",
+                "--simulate",
+                "--ignore-no-formats-error",
+                "--mark-watched",
+                "--cookies",
+            ])
+            .arg(cookies.as_os_str())
+            .arg("--")
+            .arg(watch(id))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let result = tokio::time::timeout(Duration::from_secs(75), command.status()).await;
+        drop(cookies);
+        if let Ok(Err(error)) = result {
+            return Err(error).context("No se pudo iniciar yt-dlp");
+        }
+        // YouTube may save the mark even when subsequent format extraction fails.
+        // Confirm against the account instead of trusting the helper's exit code.
+        for attempt in 0..2 {
+            if attempt != 0 {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            if self.watch_history().await?.items.iter().any(|c| c.id == id) {
+                return Ok(());
+            }
+        }
+        bail!(
+            "No se pudo confirmar el video en tu historial. Revisá la sesión y si el historial está pausado en YouTube."
+        )
+    }
+
+    async fn rating_document(&self, id: &str) -> Result<V> {
+        ensure!(self.account.web(), "Iniciá sesión para valorar el video.");
+        let page = self.document("/watch", &[("v", id)]).await?;
+        check_browser_session(&page)?;
+        Ok(page)
+    }
+
+    pub async fn rating(&self, id: &str) -> Result<Rating> {
+        if let Some(o) = &self.account.oauth {
+            let reply = o
+                .call(
+                    &self.http,
+                    Method::GET,
+                    "videos/getRating",
+                    &[("id", id)],
+                    None,
+                )
+                .await?;
+            return reply["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|item| item["videoId"] == id)
+                .and_then(|item| item["rating"].as_str())
+                .and_then(Rating::parse)
+                .context("YouTube no devolvió tu valoración del video.");
+        }
+        watch_rating(&self.rating_document(id).await?)
+            .context("YouTube no mostró tu valoración del video.")
+    }
+
+    pub async fn rate(&self, id: &str, rating: Rating) -> Result<()> {
+        ensure!(id.len() == 11 && valid_id(id), "ID de video no válido");
         if let Some(o) = &self.account.oauth {
             o.call(
                 &self.http,
                 Method::POST,
                 "videos/rate",
-                &[("id", id), ("rating", rating)],
+                &[("id", id), ("rating", rating.api_value())],
                 None,
             )
             .await?;
         } else {
-            self.signed(
-                match rating {
-                    "like" => "like/like",
-                    "dislike" => "like/dislike",
-                    _ => "like/removelike",
-                },
-                json!({"target":{"videoId":id}}),
-            )
-            .await?;
+            let page = self.rating_document(id).await?;
+            if watch_rating(&page) == Some(rating) {
+                return Ok(());
+            }
+            let (path, param) = match rating {
+                Rating::Like => ("like/like", "likeParams"),
+                Rating::Dislike => ("like/dislike", "dislikeParams"),
+                Rating::None => ("like/removelike", "removeLikeParams"),
+            };
+            let primary = first(&page, "videoPrimaryInfoRenderer");
+            let endpoint = nodes(&primary["videoActions"], "likeEndpoint")
+                .into_iter()
+                .find(|endpoint| {
+                    endpoint["target"]["videoId"] == id
+                        && endpoint["status"].as_str().and_then(Rating::parse) == Some(rating)
+                })
+                .context("YouTube no ofreció esta acción para el video.")?;
+            let mut body = json!({"target": {"videoId": id}});
+            if let Some(value) = endpoint.get(param) {
+                body[param] = value.clone();
+            }
+            self.signed(path, body).await?;
+        }
+        if self.rating(id).await? != rating {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            ensure!(
+                self.rating(id).await? == rating,
+                "YouTube no confirmó el cambio de valoración."
+            );
         }
         Ok(())
     }

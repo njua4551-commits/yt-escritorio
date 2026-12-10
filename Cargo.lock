@@ -4836,7 +4836,7 @@ dependencies = [
 
 [[package]]
 name = "yt-escritorio"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

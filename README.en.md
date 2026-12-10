@@ -14,10 +14,12 @@ Download the **ZIP** for your OS and architecture from [Releases](https://github
 
 ## Using the app
 
-- **Find and watch:** type a title or paste a YouTube link. If YouTube offers no recommendations, Home labels the public search selection it uses instead. Continue Watching and your position are stored locally.
+- **Find and watch:** type a title or paste a YouTube link. A **Members only** label on the thumbnail identifies restricted videos when YouTube supplies that information. You can still play them with a connected browser account that has the required membership. If YouTube offers no recommendations, Home labels the public search selection it uses instead.
 - **Music:** tap **Música** below the player to keep the same position and switch to audio only. When the source offers separate tracks, only audio is fetched. For a combined track, the video decoder stays off.
 - **Downloads:** choose a resolution, audio format or time range. Pause, resume or retry from the queue. Completed downloads and local files play without resolving a YouTube URL.
 - **Account:** choose **Sign in** and the browser where you already use YouTube, or **Conectar con Google OAuth** with your own desktop client. **Comentar en YouTube ↗** beneath a video opens that video outside the app. You can watch, follow channels locally and create local playlists without signing in.
+- **Likes:** the app reads your rating back from YouTube before changing the button or the local list, and reports any unconfirmed change. Under **Playlists → Me gusta → Ver en la cuenta** you can also see videos you liked on YouTube.
+- **Watch history:** when an online video finishes with a browser account connected, the app asks YouTube to record it. If it cannot confirm that the video appears under **Watch history → YouTube account**, it lets you know. Resume positions stay on this PC. Opening a thumbnail, preloading or downloading does not mark anything watched. You can turn sync off under **Settings → Account and privacy**. YouTube may still recommend videos you have watched.
 - **App updates:** the app checks for stable releases when open, at most once a day. It downloads the ZIP for your architecture and verifies its SHA-256. The same launcher opens the new version next time, without interrupting playback. **Settings → App updates** lets you check now or disable automatic downloads independently of `yt-dlp` updates.
 - **Library:** import subscriptions from FreeTube, NewPipe or Google Takeout. SQLite export includes local playlists, history and positions, not media files, cookies or OAuth tokens.
 - **Keyboard:** `K` or Space plays/pauses, `M` mutes, `F` toggles fullscreen and `Alt`+Left goes back. Navigate Shorts with the wheel, arrows or a vertical swipe.

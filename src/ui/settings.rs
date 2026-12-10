@@ -30,6 +30,9 @@ pub fn view(a: &mut App, ui: &mut Ui) {
     )
     .inner;
     if before != a.settings {
+        if a.settings.pause_history || !a.settings.sync_history {
+            a.stop_history_sync();
+        }
         if before.theme != a.settings.theme {
             style::theme(ui.ctx(), &a.settings);
         }
@@ -127,11 +130,19 @@ fn form(
                 }
                 ui.checkbox(&mut s.pause_history, "Pausar historial de reproducción");
             });
+            ui.add_enabled(!s.pause_history, Checkbox::new(&mut s.sync_history, if en {
+                "Add finished videos to YouTube watch history"
+            } else {
+                "Agregar los videos terminados al historial de YouTube"
+            }));
+            small(ui, if en { "Uses your connected browser account. Partial progress stays on this PC." } else {
+                "Usa la cuenta del navegador conectado. El minuto de reproducción se guarda en esta PC."
+            });
             group(ui, narrow, |ui| {
                 if ui.button("Borrar búsquedas locales").clicked() {
                     action = Some(Action::ClearSearches);
                 }
-                if ui.button("Borrar historial de reproducción").clicked() {
+                if ui.button("Borrar historial local").clicked() {
                     action = Some(Action::ClearHistory);
                 }
             });

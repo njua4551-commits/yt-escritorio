@@ -61,6 +61,7 @@ pub fn ytdlp(p: &Paths) -> Result<Command> {
     let mut c = command(sidecar(p)?);
     c.args([
         "--ignore-config",
+        "--no-mark-watched",
         "--no-color",
         "--socket-timeout",
         "15",

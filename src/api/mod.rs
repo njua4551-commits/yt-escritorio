@@ -14,6 +14,16 @@ use tokio::sync::RwLock;
 const BASE: &str = "https://www.youtube.com";
 const UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 const REELS: &str = "reel/reel_watch_sequence";
+fn check_browser_session(page: &V) -> Result<()> {
+    ensure!(
+        page.pointer("/responseContext/mainAppWebResponseContext/loggedOut")
+            .and_then(V::as_bool)
+            != Some(true),
+        "YouTube no reconoció tu sesión. Volvé a conectar el navegador."
+    );
+    Ok(())
+}
+
 #[derive(Default)]
 struct Contexts {
     latest: Option<Arc<V>>,
@@ -192,7 +202,23 @@ impl Api {
             .collect())
     }
     pub async fn watch(&self, id: &str) -> Result<WatchInfo> {
-        Ok(watch_info(&self.document("/watch", &[("v", id)]).await?))
+        let page = self.document("/watch", &[("v", id)]).await?;
+        let mut info = watch_info(&page);
+        if self.account.oauth.is_some() {
+            match self.rating(id).await {
+                Ok(rating) => info.rating = Some(rating),
+                Err(error) => {
+                    info.rating = None;
+                    info.rating_error = format!("No se pudo leer tu valoración: {error}");
+                }
+            }
+        } else if self.account.web()
+            && let Err(error) = check_browser_session(&page)
+        {
+            info.rating = None;
+            info.rating_error = error.to_string();
+        }
+        Ok(info)
     }
     pub async fn comments(&self, t: &str) -> Result<Comments> {
         Ok(comments::parse(
@@ -216,6 +242,22 @@ impl Api {
         Ok(page(
             &self.document(&format!("/feed/{name}"), &[]).await?["contents"],
         ))
+    }
+    pub async fn watch_history(&self) -> Result<Page> {
+        ensure!(
+            self.account.web(),
+            "Conectá el navegador para ver tu historial de YouTube."
+        );
+        let doc = self.document("/feed/history", &[]).await?;
+        check_browser_session(&doc)?;
+        let tab = nodes(&doc["contents"], "tabRenderer")
+            .into_iter()
+            .find(|t| {
+                t["selected"] == true
+                    && (t["tabIdentifier"] == "FEhistory" || t["tabIdentifier"].is_null())
+            })
+            .context("YouTube no devolvió el historial de la cuenta.")?;
+        Ok(page(&tab["content"]))
     }
     pub async fn shorts(&self) -> Result<Page> {
         let v = self.document("/shorts", &[]).await?;

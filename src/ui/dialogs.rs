@@ -141,8 +141,18 @@ fn body(a: &mut App, d: Dialog, ui: &mut Ui) {
         Dialog::Session => session(a, ui),
         Dialog::Save(c) => {
             for l in a.lists.clone() {
-                let mut checked = a.db.contains(l.id, &c.id).unwrap_or(false);
-                if ui.checkbox(&mut checked, &l.name).changed() {
+                let current = a
+                    .watch
+                    .as_ref()
+                    .filter(|w| w.card.id == c.id && a.api.account.active() && l.system == "liked")
+                    .and_then(|w| w.info.rating);
+                let mut checked = current
+                    .map(|vote| vote == Rating::Like)
+                    .unwrap_or_else(|| a.db.contains(l.id, &c.id).unwrap_or(false));
+                if ui
+                    .add_enabled(!a.working, Checkbox::new(&mut checked, &l.name))
+                    .changed()
+                {
                     a.save_item(l, c.clone(), checked);
                 }
             }

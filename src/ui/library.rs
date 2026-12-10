@@ -58,7 +58,7 @@ pub fn lists(a: &mut App, ui: &mut Ui) {
                             .as_deref()
                             .or(match (a.api.account.web(), l.system.as_str()) {
                                 (true, "later") => Some("WL"),
-                                (true, "liked") => Some("LL"),
+                                (_, "liked") => Some("LL"),
                                 _ => None,
                             })
                     && ui.link("Ver en la cuenta").clicked()
@@ -76,7 +76,9 @@ pub fn lists(a: &mut App, ui: &mut Ui) {
             ui.heading("En tu cuenta");
             let items = a.page.items.clone();
             for c in items {
-                if c.kind == Kind::Playlist && row(ui, &mut a.images, &c, 142., 0.) {
+                if c.kind == Kind::Playlist
+                    && row(ui, &mut a.images, &c, 142., 0., &a.settings.lang)
+                {
                     a.open(c);
                 }
             }
@@ -167,7 +169,14 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
                 row.col(|ui| {
                     ui.horizontal_top(|ui| {
                         if wide {
-                            thumb(ui, &mut a.images, &j.card, vec2(96., 54.), 0.);
+                            thumb(
+                                ui,
+                                &mut a.images,
+                                &j.card,
+                                vec2(96., 54.),
+                                0.,
+                                &a.settings.lang,
+                            );
                         }
                         ui.vertical(|ui| {
                             ui.add(Label::new(&j.card.title).truncate());

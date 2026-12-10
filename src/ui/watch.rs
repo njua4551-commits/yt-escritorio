@@ -485,8 +485,13 @@ fn details(a: &mut App, ui: &mut Ui) {
     } else {
         &info.title
     });
-    if !w.info_error.is_empty() {
-        small(ui, &w.info_error.clone());
+    let error = if w.info_error.is_empty() {
+        &info.rating_error
+    } else {
+        &w.info_error
+    };
+    if !error.is_empty() {
+        small(ui, error);
         if ui.link("Volver a cargar información").clicked() {
             a.watch_info();
         }
@@ -524,22 +529,18 @@ fn details(a: &mut App, ui: &mut Ui) {
                     ic::THUMBS_UP,
                     if likes.is_empty() { "Me gusta" } else { &likes }
                 ),
-                info.rating.eq_ignore_ascii_case("like"),
+                info.rating == Some(Rating::Like),
             )
             .clicked()
         {
-            a.rate("like");
+            a.rate(Rating::Like);
         }
         if !offline
-            && pill(
-                ui,
-                ic::THUMBS_DOWN,
-                info.rating.eq_ignore_ascii_case("dislike"),
-            )
-            .on_hover_text("No me gusta · YouTube no publica este contador")
-            .clicked()
+            && pill(ui, ic::THUMBS_DOWN, info.rating == Some(Rating::Dislike))
+                .on_hover_text("No me gusta · YouTube no publica este contador")
+                .clicked()
         {
-            a.rate("dislike");
+            a.rate(Rating::Dislike);
         }
         if !c.id.starts_with("local-")
             && pill(ui, format!("{}  Compartir", ic::SHARE_FAT), false).clicked()
@@ -658,7 +659,7 @@ fn related(a: &mut App, ui: &mut Ui) {
     ui.add_space(6.);
     let width = (ui.available_width() * 0.44).clamp(118., 174.);
     for c in items {
-        if row(ui, &mut a.images, &c, width, 0.) {
+        if row(ui, &mut a.images, &c, width, 0., &a.settings.lang) {
             a.open(c);
             return;
         }
@@ -904,8 +905,23 @@ pub fn shorts(a: &mut App, ui: &mut Ui) {
             if icon(ui, ic::CARET_DOWN, "Short siguiente").clicked() {
                 a.short_step(1);
             }
-            if icon(ui, ic::THUMBS_UP, "Me gusta").clicked() {
-                a.rate("like");
+            let liked = a
+                .watch
+                .as_ref()
+                .is_some_and(|w| w.info.rating == Some(Rating::Like));
+            let label = if liked { "Quitar Me gusta" } else { "Me gusta" };
+            let vote = ui.add_sized(
+                [34., 34.],
+                Button::new(RichText::new(ic::THUMBS_UP).size(21.))
+                    .selected(liked)
+                    .frame(liked)
+                    .corner_radius(17),
+            );
+            vote.widget_info(|| {
+                WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), liked, label)
+            });
+            if vote.on_hover_text(label).clicked() {
+                a.rate(Rating::Like);
             }
             if icon(ui, ic::CHAT_CIRCLE, "Detalles y comentarios").clicked()
                 && let Some(w) = &mut a.watch

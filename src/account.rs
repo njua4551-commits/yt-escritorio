@@ -12,8 +12,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Clone, Default)]
 pub struct Account {
-    cookies: Arc<BTreeMap<String, String>>,
+    cookies: Arc<BTreeMap<String, SessionCookie>>,
+    browser_source: String,
     pub oauth: Option<Arc<OAuth>>,
+}
+struct SessionCookie {
+    scope: String,
+    value: String,
 }
 pub struct OAuth {
     id: String,
@@ -28,6 +33,9 @@ impl Account {
     pub fn web(&self) -> bool {
         !self.cookies.is_empty()
     }
+    pub fn browser_source(&self) -> &str {
+        &self.browser_source
+    }
     pub async fn browser(paths: &Paths, browser: &str) -> Result<Self> {
         ensure!(
             ["firefox", "chrome", "edge", "brave"].contains(&browser),
@@ -37,7 +45,7 @@ impl Account {
         let mut failed = None;
         for spec in browser_specs(browser) {
             match Self::extract(paths, &spec, browser).await {
-                Ok(text) => match Self::from_cookie_text(&text) {
+                Ok(text) => match Self::from_cookie_text(&text, spec) {
                     Ok(account) => return Ok(account),
                     Err(e) => invalid = Some(e),
                 },
@@ -77,7 +85,7 @@ impl Account {
         );
         Ok(tokio::fs::read_to_string(file).await?)
     }
-    fn from_cookie_text(text: &str) -> Result<Self> {
+    fn from_cookie_text(text: &str, browser_source: String) -> Result<Self> {
         let mut cookies = BTreeMap::new();
         for line in text.lines() {
             let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
@@ -89,7 +97,13 @@ impl Account {
                 )
                 && f[2] == "/"
             {
-                cookies.insert(f[5].to_owned(), f[6].to_owned());
+                cookies.insert(
+                    f[5].to_owned(),
+                    SessionCookie {
+                        scope: f[..5].join("\t"),
+                        value: f[6].to_owned(),
+                    },
+                );
             }
         }
         ensure!(
@@ -98,8 +112,21 @@ impl Account {
         );
         Ok(Self {
             cookies: Arc::new(cookies),
+            browser_source,
             oauth: None,
         })
+    }
+    /// Bind the helper's write to the connected YouTube session, even if the
+    /// user has since selected a different account in their browser.
+    pub fn youtube_cookie_file(&self) -> Result<tempfile::TempPath> {
+        use std::io::Write;
+        ensure!(self.web(), "Conectá una sesión de navegador");
+        let mut file = tempfile::NamedTempFile::new()?;
+        writeln!(file, "# Netscape HTTP Cookie File")?;
+        for (name, cookie) in self.cookies.iter() {
+            writeln!(file, "{}\t{name}\t{}", cookie.scope, cookie.value)?;
+        }
+        Ok(file.into_temp_path())
     }
     pub fn headers(&self) -> Result<HeaderMap> {
         let mut h = HeaderMap::new();
@@ -111,7 +138,7 @@ impl Account {
             &self
                 .cookies
                 .iter()
-                .map(|(k, v)| format!("{k}={v}"))
+                .map(|(k, v)| format!("{k}={}", v.value))
                 .collect::<Vec<_>>()
                 .join("; "),
         )?;
@@ -128,7 +155,7 @@ impl Account {
                     .then(|| self.cookies.get("__Secure-3PAPISID"))
                     .flatten()
             }) {
-                let digest = Sha1::digest(format!("{t} {v} https://www.youtube.com"));
+                let digest = Sha1::digest(format!("{t} {} https://www.youtube.com", v.value));
                 auth.push(format!("{prefix} {t}_{digest:x}"));
             }
         }
@@ -218,13 +245,13 @@ impl OAuth {
             .context("Google no entregó el token")?
             .to_string();
         Ok(Account {
-            cookies: Default::default(),
             oauth: Some(Arc::new(Self {
                 id,
                 secret,
                 refresh: r["refresh_token"].as_str().unwrap_or_default().into(),
                 token: tokio::sync::Mutex::new((token, std::time::Instant::now())),
             })),
+            ..Account::default()
         })
     }
     async fn access_token(&self, http: &reqwest::Client, rejected: Option<&str>) -> Result<String> {

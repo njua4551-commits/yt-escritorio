@@ -57,6 +57,7 @@ pub struct Card {
     pub views: String,
     pub date: String,
     pub live: bool,
+    pub members_only: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub local_source: String,
 }
@@ -214,13 +215,38 @@ pub struct Comments {
     pub sorts: Vec<(String, String)>,
     pub post: Option<Action>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rating {
+    Like,
+    Dislike,
+    None,
+}
+impl Rating {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "like" | "LIKE" => Some(Self::Like),
+            "dislike" | "DISLIKE" => Some(Self::Dislike),
+            "none" | "INDIFFERENT" => Some(Self::None),
+            _ => None,
+        }
+    }
+    pub fn api_value(self) -> &'static str {
+        match self {
+            Self::Like => "like",
+            Self::Dislike => "dislike",
+            Self::None => "none",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct WatchInfo {
     pub related: Page,
     pub comments: String,
     pub owner: Channel,
     pub likes: String,
-    pub rating: String,
+    pub rating: Option<Rating>,
+    pub rating_error: String,
     pub description: String,
     pub date: String,
     pub title: String,
@@ -244,6 +270,7 @@ pub struct Settings {
     pub concurrency: usize,
     pub folder: PathBuf,
     pub pause_history: bool,
+    pub sync_history: bool,
     pub browser: String,
     pub update: bool,
     pub update_app: bool,
@@ -267,6 +294,7 @@ impl Default for Settings {
             concurrency: 2,
             folder: PathBuf::new(),
             pause_history: false,
+            sync_history: true,
             browser: String::new(),
             update: true,
             update_app: true,

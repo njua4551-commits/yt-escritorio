@@ -153,7 +153,9 @@ impl App {
         match r {
             Ok(account) => match Api::new(account, &self.settings.lang) {
                 Ok(api) => {
+                    self.stop_history_sync();
                     self.remote_subs = api.account.active();
+                    self.remote_history = api.account.web();
                     self.api = api;
                     self.settings.browser = browser;
                     self.persist();
@@ -170,15 +172,38 @@ impl App {
     }
     pub fn logout(&mut self) {
         if let Ok(api) = Api::new(Account::default(), &self.settings.lang) {
+            self.stop_history_sync();
             self.api = api;
             self.settings.browser.clear();
             self.persist();
             self.remote_subs = false;
+            self.remote_history = false;
             self.reload();
             self.message("Sesión cerrada");
         }
     }
-    pub fn rate(&mut self, rating: &str) {
+    fn show_rating(&mut self, id: &str, rating: Rating) {
+        if let Some(w) = &mut self.watch
+            && w.card.id == id
+        {
+            w.info.rating = Some(rating);
+            w.info.rating_error.clear();
+            w.rating_revision += 1;
+        }
+    }
+
+    fn rating_failed(&mut self, id: &str, message: String) {
+        if let Some(w) = &mut self.watch
+            && w.card.id == id
+        {
+            w.info.rating = None;
+            w.info.rating_error.clone_from(&message);
+            w.rating_revision += 1;
+        }
+        self.message(message);
+    }
+
+    pub fn rate(&mut self, rating: Rating) {
         if !self.api.account.active() {
             self.dialog = Dialog::Session;
             return;
@@ -188,34 +213,33 @@ impl App {
             return;
         }
         let card = w.card.clone();
-        let current = w.info.rating.to_lowercase();
-        let value = if current == rating { "none" } else { rating }.to_owned();
+        let value = if w.info.rating == Some(rating) {
+            Rating::None
+        } else {
+            rating
+        };
         let api = self.api.clone();
         let db = self.paths.db.clone();
         let id = card.id.clone();
-        let new = value.to_uppercase();
         self.working = true;
         self.task(
             async move {
-                api.rate(&card.id, &value).await?;
+                api.rate(&card.id, value).await?;
                 let db = Db::open(&db)?;
                 let liked =
                     db.0.query_row("SELECT id FROM playlists WHERE system='liked'", [], |r| {
                         r.get(0)
                     })?;
-                db.in_list(liked, &card, value == "like")
+                db.in_list(liked, &card, value == Rating::Like).context(
+                    "YouTube confirmó el voto, pero no se pudo actualizar la lista local",
+                )?;
+                Ok(value)
             },
             move |a, r| {
                 a.working = false;
                 match r {
-                    Ok(()) => {
-                        if let Some(w) = &mut a.watch
-                            && w.card.id == id
-                        {
-                            w.info.rating = new;
-                        }
-                    }
-                    Err(e) => a.message(e),
+                    Ok(value) => a.show_rating(&id, value),
+                    Err(e) => a.rating_failed(&id, e),
                 }
             },
         );
@@ -366,12 +390,21 @@ impl App {
         );
     }
     pub fn save_item(&mut self, list: List, c: Card, on: bool) {
+        if self.working {
+            return;
+        }
         let (api, path) = (self.api.clone(), self.paths.db.clone());
+        let rating = (list.system == "liked" && api.account.active()).then_some(if on {
+            Rating::Like
+        } else {
+            Rating::None
+        });
+        let video_id = c.id.clone();
         self.working = true;
         self.task(
             async move {
-                if list.system == "liked" && api.account.active() {
-                    api.rate(&c.id, if on { "like" } else { "none" }).await?;
+                if let Some(rating) = rating {
+                    api.rate(&c.id, rating).await?;
                 } else if let Some(id) = list
                     .remote
                     .as_deref()
@@ -382,15 +415,19 @@ impl App {
                 }
                 Db::open(&path)?.in_list(list.id, &c, on)
             },
-            |a, r| {
+            move |a, r| {
                 a.working = false;
                 match r {
                     Ok(()) => {
+                        if let Some(rating) = rating {
+                            a.show_rating(&video_id, rating);
+                        }
                         if matches!(a.route, Route::List(_)) {
                             a.reload();
                         }
                         a.message("Playlist actualizada");
                     }
+                    Err(e) if rating.is_some() => a.rating_failed(&video_id, e),
                     Err(e) => a.message(e),
                 }
             },

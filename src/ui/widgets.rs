@@ -73,10 +73,47 @@ pub fn avatar(ui: &mut Ui, images: &mut Images, url: &str, name: &str, size: f32
     }
     response
 }
-pub fn thumb(ui: &mut Ui, images: &mut Images, c: &Card, size: Vec2, progress: f32) -> Response {
+fn thumbnail_badge(ui: &Ui, thumbnail: Rect, align: Align2, text: &str, background: Color32) {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.into(), FontId::proportional(12.), Color32::WHITE);
+    let padding = vec2(4., 2.);
+    let rect = align.align_size_within_rect(galley.size() + 2. * padding, thumbnail.shrink(5.));
+    ui.painter().rect_filled(rect, 4, background);
+    ui.painter()
+        .galley(rect.min + padding, galley, Color32::WHITE);
+}
+
+pub fn thumb(
+    ui: &mut Ui,
+    images: &mut Images,
+    c: &Card,
+    size: Vec2,
+    progress: f32,
+    lang: &str,
+) -> Response {
     let (r, res) = ui.allocate_exact_size(size, Sense::click());
+    let membership = if lang == "en" {
+        "Members only"
+    } else {
+        "Solo para miembros"
+    };
     if ui.is_rect_visible(r) {
         image_at(ui, images, &c.thumb, r, 9);
+        if c.members_only {
+            let label = if lang != "en" && size.x < 120. {
+                "Solo miembros"
+            } else {
+                membership
+            };
+            thumbnail_badge(
+                ui,
+                r,
+                Align2::LEFT_TOP,
+                label,
+                Color32::from_black_alpha(230),
+            );
+        }
         let badge = if c.live {
             "EN VIVO"
         } else if c.kind == Kind::Short {
@@ -85,26 +122,17 @@ pub fn thumb(ui: &mut Ui, images: &mut Images, c: &Card, size: Vec2, progress: f
             &c.duration
         };
         if !badge.is_empty() {
-            let gal = ui.painter().layout_no_wrap(
-                badge.to_string(),
-                FontId::proportional(12.),
-                Color32::WHITE,
-            );
-            let rect = Rect::from_min_size(
-                r.right_bottom() - gal.size() - vec2(12., 8.),
-                gal.size() + vec2(6., 3.),
-            );
-            ui.painter().rect_filled(
-                rect,
-                4,
+            thumbnail_badge(
+                ui,
+                r,
+                Align2::RIGHT_BOTTOM,
+                badge,
                 if c.live {
                     RED
                 } else {
                     Color32::from_black_alpha(210)
                 },
             );
-            ui.painter()
-                .galley(rect.min + vec2(3., 1.), gal, Color32::WHITE);
         }
         if progress > 0. {
             let bar = Rect::from_min_max(pos2(r.left(), r.bottom() - 4.), r.right_bottom());
@@ -116,7 +144,14 @@ pub fn thumb(ui: &mut Ui, images: &mut Images, c: &Card, size: Vec2, progress: f
             );
         }
     }
-    res.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &c.title));
+    res.widget_info(|| {
+        let label = if c.members_only {
+            format!("{} · {membership}", c.title)
+        } else {
+            c.title.clone()
+        };
+        WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label)
+    });
     res.on_hover_cursor(CursorIcon::PointingHand)
 }
 fn title(ui: &mut Ui, s: &str, size: f32, width: f32) -> Response {
@@ -131,8 +166,8 @@ fn title(ui: &mut Ui, s: &str, size: f32, width: f32) -> Response {
     ui.add(Label::new(job).sense(Sense::click()))
         .on_hover_cursor(CursorIcon::PointingHand)
 }
-pub fn card(ui: &mut Ui, images: &mut Images, c: &Card, w: f32, progress: f32) -> bool {
-    let mut click = thumb(ui, images, c, vec2(w, w * 9. / 16.), progress).clicked();
+pub fn card(ui: &mut Ui, images: &mut Images, c: &Card, w: f32, progress: f32, lang: &str) -> bool {
+    let mut click = thumb(ui, images, c, vec2(w, w * 9. / 16.), progress, lang).clicked();
     ui.add_space(3.);
     ui.horizontal_top(|ui| {
         if !c.avatar.is_empty() {
@@ -157,10 +192,17 @@ pub fn card(ui: &mut Ui, images: &mut Images, c: &Card, w: f32, progress: f32) -
     });
     click
 }
-pub fn row(ui: &mut Ui, images: &mut Images, c: &Card, width: f32, progress: f32) -> bool {
+pub fn row(
+    ui: &mut Ui,
+    images: &mut Images,
+    c: &Card,
+    width: f32,
+    progress: f32,
+    lang: &str,
+) -> bool {
     let mut click = false;
     ui.horizontal_top(|ui| {
-        click = thumb(ui, images, c, vec2(width, width * 9. / 16.), progress).clicked();
+        click = thumb(ui, images, c, vec2(width, width * 9. / 16.), progress, lang).clicked();
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.;
             click |= title(

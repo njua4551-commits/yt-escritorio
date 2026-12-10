@@ -53,6 +53,7 @@ impl App {
     pub fn watch_info(&mut self) {
         let Some(w) = &mut self.watch else { return };
         w.info_error.clear();
+        let rating_revision = w.rating_revision;
         let (id, api, serial) = (w.card.id.clone(), self.api.clone(), self.serial);
         self.task(async move { api.watch(&id).await }, move |a, r| {
             if a.serial != serial {
@@ -60,7 +61,11 @@ impl App {
             }
             let Some(w) = &mut a.watch else { return };
             match r {
-                Ok(info) => {
+                Ok(mut info) => {
+                    if w.rating_revision != rating_revision {
+                        info.rating = w.info.rating;
+                        info.rating_error.clone_from(&w.info.rating_error);
+                    }
                     w.info = info;
                     if !w.info.comments.is_empty() {
                         let t = w.info.comments.clone();
@@ -85,7 +90,7 @@ impl App {
         let (id, p, b, x, serial) = (
             w.card.id.clone(),
             self.paths.clone(),
-            self.settings.browser.clone(),
+            self.api.account.browser_source().to_owned(),
             self.extractor.clone(),
             self.serial,
         );
@@ -98,9 +103,11 @@ impl App {
                     match r {
                         Ok(m) => {
                             let kind = w.card.kind;
+                            let members_only = w.card.members_only;
                             let avatar = w.card.avatar.clone();
                             w.card = m.card.clone();
                             w.card.kind = kind;
+                            w.card.members_only |= members_only;
                             w.card.avatar = avatar;
                             w.media = Some(m);
                         }
@@ -175,6 +182,7 @@ impl App {
                 Ok(()) => {
                     w.started = true;
                     w.finished = false;
+                    w.played = false;
                     w.loading_since = Some(Instant::now());
                     w.hover = Instant::now();
                 }
@@ -202,6 +210,7 @@ impl App {
         }
         if p.ready {
             w.loading_since = None;
+            w.played |= !p.paused && p.pos > w.start;
             if self.settings.sponsor
                 && let Some(ix) = w
                     .segments
@@ -220,8 +229,12 @@ impl App {
         } else if p.ended {
             w.finished = true;
             w.loading_since = None;
+            let finished_id = w.finished_online_id().map(str::to_owned);
             self.save_position();
             self.player = None;
+            if let Some(id) = finished_id {
+                self.sync_finished_video(id);
+            }
             if self.route == Route::Shorts {
                 self.short_step(1);
             } else if !self.playing_list.is_empty() {
@@ -371,7 +384,7 @@ impl App {
         if let Some(id) = next {
             let (p, b, x) = (
                 self.paths.clone(),
-                self.settings.browser.clone(),
+                self.api.account.browser_source().to_owned(),
                 self.extractor.clone(),
             );
             let key = id.clone();
