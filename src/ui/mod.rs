@@ -42,14 +42,6 @@ pub fn video_link(input: &str) -> Option<Card> {
     })
 }
 pub fn draw(a: &mut App, ctx: &Context) {
-    #[cfg(target_os = "android")]
-    if reserve_system_bars(ctx) {
-        // Android's compositor owns the live video and transport controls in PiP.
-        CentralPanel::default()
-            .frame(Frame::NONE.fill(Color32::BLACK))
-            .show(ctx, |_| {});
-        return;
-    }
     let safe = ctx.available_rect();
     if ctx.input(|i| i.key_pressed(Key::Escape)) {
         if !matches!(a.dialog, Dialog::None) {
@@ -76,37 +68,6 @@ pub fn draw(a: &mut App, ctx: &Context) {
                     header(a, ui);
                 }
             });
-        #[cfg(target_os = "android")]
-        if !matches!(a.route, Route::Watch(_) | Route::Shorts | Route::Settings)
-            && let Some(version) = a.updates.ready.clone()
-            && a.updates.later.as_ref() != Some(&version)
-        {
-            let en = a.settings.lang == "en";
-            TopBottomPanel::top("actualización disponible").show(ctx, |ui| {
-                ui.spacing_mut().interact_size.y = 48.;
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(
-                            !a.updates.busy,
-                            Button::new(format!(
-                                "{} {version}",
-                                if en {
-                                    "Install update"
-                                } else {
-                                    "Instalar actualización"
-                                }
-                            )),
-                        )
-                        .clicked()
-                    {
-                        a.install_app();
-                    }
-                    if ui.button(if en { "Later" } else { "Más tarde" }).clicked() {
-                        a.updates.later = Some(version);
-                    }
-                });
-            });
-        }
         if compact {
             TopBottomPanel::bottom("navegación")
                 .exact_height(56.)
@@ -204,46 +165,6 @@ pub fn draw(a: &mut App, ctx: &Context) {
             });
         ctx.request_repaint_after(Duration::from_secs(7));
     }
-}
-#[cfg(target_os = "android")]
-fn reserve_system_bars(ctx: &Context) -> bool {
-    let Ok(insets) = crate::android::call("insets", "") else {
-        return false;
-    };
-    if insets == "pinned" {
-        return true;
-    }
-    let scale = ctx.pixels_per_point();
-    let mut values = insets
-        .split(',')
-        .map(|s| s.parse::<f32>().unwrap_or_default() / scale);
-    let [left, top, right, bottom] = std::array::from_fn(|_| values.next().unwrap_or_default());
-    let frame = Frame::NONE.fill(ctx.style().visuals.panel_fill);
-    for (panel, height) in [
-        (TopBottomPanel::top("barra de estado"), top),
-        (TopBottomPanel::bottom("barra del sistema"), bottom),
-    ] {
-        if height > 0.0 {
-            panel
-                .exact_height(height)
-                .frame(frame)
-                .show_separator_line(false)
-                .show(ctx, |_| {});
-        }
-    }
-    for (panel, width) in [
-        (SidePanel::left("margen izquierdo"), left),
-        (SidePanel::right("margen derecho"), right),
-    ] {
-        if width > 0.0 {
-            panel
-                .exact_width(width)
-                .frame(frame)
-                .show_separator_line(false)
-                .show(ctx, |_| {});
-        }
-    }
-    false
 }
 fn compact_header(a: &mut App, ui: &mut Ui) {
     ui.horizontal_centered(|ui| {

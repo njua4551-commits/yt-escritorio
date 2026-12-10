@@ -148,7 +148,6 @@ pub struct App {
     pub theatre: bool,
     pub full: bool,
     pub pip: bool,
-    #[cfg(not(target_os = "android"))]
     pub prev_size: egui::Vec2,
     pub history: Vec<History>,
     pub lists: Vec<List>,
@@ -162,12 +161,8 @@ pub struct App {
     pub short_move: Instant,
     pub dialog: Dialog,
     pub input: String,
-    #[cfg(not(target_os = "android"))]
     pub oauth_id: String,
-    #[cfg(not(target_os = "android"))]
     pub oauth_secret: String,
-    #[cfg(target_os = "android")]
-    pub google_error: Option<String>,
     pub working: bool,
     pub preset: String,
     pub range: bool,
@@ -193,22 +188,7 @@ impl App {
         }
         let ctx = cc.egui_ctx.clone();
         let logo = ui::style::setup(&ctx, &settings)?;
-        #[cfg(not(target_os = "android"))]
-        let account = Account::default();
-        #[cfg(target_os = "android")]
-        let (account, google_error) = match crate::account::OAuth::remembered() {
-            Ok(Some(account)) => {
-                settings.browser.clear();
-                (account, None)
-            }
-            Ok(None) => (Account::default(), None),
-            Err(_) => (
-                Account::default(),
-                Some("No se pudo leer la cuenta guardada. Volvé a conectarla.".into()),
-            ),
-        };
-        let remote_subs = cfg!(target_os = "android") && account.active();
-        let api = Api::new(account, &settings.lang)?;
+        let api = Api::new(Account::default(), &settings.lang)?;
         let images = Images::new(paths.cache.clone(), api.http.clone(), rt.handle().clone());
         let queue = Queue::new(paths.clone(), ctx.clone(), &rt)?;
         let (tx, rx) = mpsc::channel();
@@ -248,13 +228,12 @@ impl App {
             theatre: false,
             full: false,
             pip: false,
-            #[cfg(not(target_os = "android"))]
             prev_size: egui::vec2(1280., 800.),
             history: vec![],
             lists: vec![],
             jobs: vec![],
             status_filter: String::new(),
-            remote_subs,
+            remote_subs: false,
             playing_list: vec![],
             sequence: 0,
             repeat: false,
@@ -262,12 +241,8 @@ impl App {
             short_move: Instant::now(),
             dialog: Dialog::None,
             input: String::new(),
-            #[cfg(not(target_os = "android"))]
             oauth_id: String::new(),
-            #[cfg(not(target_os = "android"))]
             oauth_secret: String::new(),
-            #[cfg(target_os = "android")]
-            google_error,
             working: false,
             preset: "1080p".into(),
             range: false,
@@ -574,29 +549,6 @@ impl App {
         self.jobs_at = Instant::now();
     }
     fn tick(&mut self, frame: &mut eframe::Frame) {
-        #[cfg(target_os = "android")]
-        if let Ok(link) = crate::android::call("shared", "")
-            && !link.trim().is_empty()
-        {
-            if link.starts_with("content://") {
-                self.task(
-                    async move {
-                        let name = tokio::task::spawn_blocking({
-                            let uri = link.clone();
-                            move || crate::android::call("mediaName", &uri)
-                        })
-                        .await??;
-                        Ok(Card::local(link, name))
-                    },
-                    |a, r| match r {
-                        Ok(c) => a.open(c),
-                        Err(e) => a.message(e),
-                    },
-                );
-            } else {
-                self.search(link);
-            }
-        }
         while let Ok(f) = self.rx.try_recv() {
             f(self);
         }
@@ -651,14 +603,11 @@ impl App {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        #[cfg(not(target_os = "android"))]
         crate::diag::stage(crate::diag::Stage::Tick);
         self.tick(frame);
-        #[cfg(not(target_os = "android"))]
         crate::diag::stage(crate::diag::Stage::Draw);
         ui::draw(self, ctx);
         self.images.release_unused(ctx);
-        #[cfg(not(target_os = "android"))]
         crate::diag::end(self.player.as_ref().is_some_and(|p| p.ready && !p.paused));
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {

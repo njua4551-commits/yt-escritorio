@@ -30,11 +30,6 @@ pub fn setup(ctx: &Context, s: &Settings) -> Result<[TextureHandle; 2]> {
         vec![r"C:\Windows\Fonts\segoeui.ttf"]
     } else if cfg!(target_os = "macos") {
         vec!["/System/Library/Fonts/Supplemental/Arial.ttf"]
-    } else if cfg!(target_os = "android") {
-        vec![
-            "/system/fonts/Roboto-Regular.ttf",
-            "/system/fonts/RobotoStatic-Regular.ttf",
-        ]
     } else {
         vec![
             "/usr/share/fonts/Roboto/Roboto-Regular.ttf",

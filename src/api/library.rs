@@ -74,9 +74,6 @@ impl Api {
                 return self.more("browse", token).await;
             }
             return match feed {
-                LibraryFeed::Subscriptions if cfg!(target_os = "android") => {
-                    self.feed("channels").await
-                }
                 LibraryFeed::Subscriptions => self.feed("subscriptions").await,
                 LibraryFeed::Playlists => self.feed("playlists").await,
                 LibraryFeed::Videos(id) => self.playlist(id).await,

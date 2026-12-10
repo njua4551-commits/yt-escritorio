@@ -31,11 +31,7 @@ impl Images {
             root,
             http,
             rt,
-            limit: Arc::new(Semaphore::new(if cfg!(target_os = "android") {
-                2
-            } else {
-                3
-            })),
+            limit: Arc::new(Semaphore::new(3)),
             pending: Default::default(),
             tx,
             rx,

@@ -9,10 +9,7 @@ enum Action {
     File(&'static str),
     ClearSearches,
     CheckApp,
-    #[cfg(target_os = "android")]
-    InstallApp,
     Update,
-    #[cfg(not(target_os = "android"))]
     Provider,
 }
 
@@ -67,9 +64,6 @@ pub fn view(a: &mut App, ui: &mut Ui) {
         }
         Some(Action::Update) => a.update_tool(true),
         Some(Action::CheckApp) => a.check_app(true),
-        #[cfg(target_os = "android")]
-        Some(Action::InstallApp) => a.install_app(),
-        #[cfg(not(target_os = "android"))]
         Some(Action::Provider) => a.provider(),
         None => {}
     }
@@ -160,14 +154,11 @@ fn form(
                 if ui.button("Buscar actualización de yt-dlp").clicked() {
                     action = Some(Action::Update);
                 }
-                #[cfg(not(target_os = "android"))]
-                {
-                    if ui.add_enabled(!working, Button::new("Instalar proveedor de integridad")).clicked() {
-                        action = Some(Action::Provider);
-                    }
-                    if ui.button("Elegir modelo de voz").clicked() {
-                        action = Some(Action::File("whisper"));
-                    }
+                if ui.add_enabled(!working, Button::new("Instalar proveedor de integridad")).clicked() {
+                    action = Some(Action::Provider);
+                }
+                if ui.button("Elegir modelo de voz").clicked() {
+                    action = Some(Action::File("whisper"));
                 }
             });
             if working {
@@ -304,21 +295,6 @@ fn app_updates(
         ui.label(error);
     }
     if let Some(version) = &updates.ready {
-        #[cfg(target_os = "android")]
-        if ui
-            .button(format!(
-                "{} {version}",
-                if en {
-                    "Install version"
-                } else {
-                    "Instalar versión"
-                }
-            ))
-            .clicked()
-        {
-            return Some(Action::InstallApp);
-        }
-        #[cfg(not(target_os = "android"))]
         ui.label(if en {
             format!("Version {version} is ready. Reopen the app to use it.")
         } else {
@@ -373,11 +349,7 @@ mod tests {
         let ctx = Context::default();
         let mut settings = Settings {
             sponsor: true,
-            folder: format!(
-                "/storage/emulated/0/Android/data/org.escritorio.yt/files/Download/{}",
-                "subcarpeta".repeat(28)
-            )
-            .into(),
+            folder: format!("/home/usuario/Descargas/{}", "subcarpeta".repeat(28)).into(),
             ..Default::default()
         };
         for (width, height) in [

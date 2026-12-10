@@ -3,7 +3,6 @@ use crate::{account::OAuth, resources};
 use anyhow::{Context, ensure};
 use rusqlite::params;
 impl App {
-    #[cfg(not(target_os = "android"))]
     pub fn youtube_link(&self) -> Option<String> {
         let w = self.watch.as_ref()?;
         if !matches!(self.route, Route::Watch(_) | Route::Shorts) || w.file.is_some() {
@@ -17,7 +16,6 @@ impl App {
         w.card.public_video_link(pos)
     }
 
-    #[cfg(not(target_os = "android"))]
     pub fn open_in_youtube(&mut self) {
         let Some(link) = self.youtube_link() else {
             return;
@@ -55,17 +53,6 @@ impl App {
     pub fn open_local_file(&self) {
         self.task(
             async {
-                #[cfg(target_os = "android")]
-                let selected = tokio::task::spawn_blocking(|| -> Result<Option<Card>> {
-                    let uri = crate::android::call("document", "media")?;
-                    if uri.is_empty() {
-                        return Ok(None);
-                    }
-                    let name = crate::android::call("mediaName", &uri)?;
-                    Ok(Some(Card::local(uri, name)))
-                })
-                .await??;
-                #[cfg(not(target_os = "android"))]
                 let selected = rfd::AsyncFileDialog::new()
                     .add_filter(
                         "Audio y video",
@@ -121,7 +108,6 @@ impl App {
             },
         );
     }
-    #[cfg(not(target_os = "android"))]
     pub fn provider(&mut self) {
         let (p, h) = (self.paths.clone(), self.api.http.clone());
         self.operation(async move { resources::provider(&p, &h).await });
@@ -142,35 +128,12 @@ impl App {
         }
         self.working = true;
         let p = self.paths.clone();
-        let name = if cfg!(target_os = "android") {
-            "archivo".into()
-        } else {
-            b.clone()
-        };
+        let name = b.clone();
         self.task(
             async move { Account::browser(&p, &b).await },
             move |a, r| a.session(r, name),
         );
     }
-    #[cfg(target_os = "android")]
-    pub fn login_google(&mut self) {
-        if self.working {
-            return;
-        }
-        self.working = true;
-        self.google_error = None;
-        let http = self.api.http.clone();
-        self.task(async move { OAuth::connect(&http).await }, |a, result| {
-            a.working = false;
-            match result {
-                Ok(Some(account)) => a.session(Ok(account), String::new()),
-                Ok(None) => {}
-                Err(error) => a.google_error = Some(error),
-            }
-        });
-    }
-
-    #[cfg(not(target_os = "android"))]
     pub fn login_oauth(&mut self) {
         if self.working {
             return;
@@ -190,17 +153,6 @@ impl App {
         match r {
             Ok(account) => match Api::new(account, &self.settings.lang) {
                 Ok(api) => {
-                    #[cfg(target_os = "android")]
-                    if let Some(google) = &api.account.oauth {
-                        if crate::android::call("googleRemember", &google.account).is_err() {
-                            self.google_error =
-                                Some("No se pudo guardar la cuenta en este teléfono.".into());
-                            return;
-                        }
-                        if self.api.account.web() {
-                            let _ = std::fs::remove_file(self.paths.tools.join("session.txt"));
-                        }
-                    }
                     self.remote_subs = api.account.active();
                     self.api = api;
                     self.settings.browser = browser;
@@ -217,29 +169,6 @@ impl App {
         }
     }
     pub fn logout(&mut self) {
-        #[cfg(target_os = "android")]
-        let google = self.api.account.oauth.clone();
-        self.clear_session();
-        #[cfg(target_os = "android")]
-        if let Some(grant) = google {
-            self.working = true;
-            self.task(async move {
-                tokio::task::spawn_blocking(move || crate::android::call("googleRevoke", &grant.account)).await?
-            }, |a, result| {
-                a.working = false;
-                if result.is_err() {
-                    a.message("La sesión se cerró en este teléfono. Para retirar también el permiso, entrá en tu cuenta de Google → Conexiones.");
-                }
-            });
-        }
-    }
-    fn clear_session(&mut self) {
-        #[cfg(target_os = "android")]
-        {
-            self.google_error = None;
-            let _ = crate::android::call("googleForget", "");
-            let _ = std::fs::remove_file(self.paths.tools.join("session.txt"));
-        }
         if let Ok(api) = Api::new(Account::default(), &self.settings.lang) {
             self.api = api;
             self.settings.browser.clear();
@@ -493,7 +422,6 @@ impl App {
         let p = self.paths.db.clone();
         self.task(
             async move {
-                #[cfg(not(target_os = "android"))]
                 let path = {
                     let dialog = rfd::AsyncFileDialog::new();
                     let file = match action {
@@ -526,17 +454,11 @@ impl App {
                     };
                     file.path().to_owned()
                 };
-                #[cfg(target_os = "android")]
-                let Some(path) = crate::android::document(action).await? else {
-                    return Ok(None);
-                };
                 let result = tokio::task::spawn_blocking(move || -> Result<_> {
                     let mut db = Db::open(&p)?;
                     Ok(match action {
                         "export" => {
                             db.export(&path)?;
-                            #[cfg(target_os = "android")]
-                            crate::android::call("finishExport", &path.to_string_lossy())?;
                             "Copia guardada".into()
                         }
                         "restore" => {
@@ -570,7 +492,7 @@ impl App {
                                 a.settings.browser.clear();
                                 a.persist();
                             }
-                            a.clear_session();
+                            a.logout();
                             a.message(v);
                         }
                         _ => a.message(v),

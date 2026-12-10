@@ -1,18 +1,13 @@
 use crate::data::Paths;
-#[cfg(not(target_os = "android"))]
 use crate::resources::ytdlp;
 use anyhow::{Context, Result, bail, ensure};
-#[cfg(not(target_os = "android"))]
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderValue};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
-#[cfg(not(target_os = "android"))]
 use sha2::Sha256;
-#[cfg(not(target_os = "android"))]
 use std::time::Duration;
 use std::{collections::BTreeMap, sync::Arc};
-#[cfg(not(target_os = "android"))]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Clone, Default)]
@@ -20,16 +15,11 @@ pub struct Account {
     cookies: Arc<BTreeMap<String, String>>,
     pub oauth: Option<Arc<OAuth>>,
 }
-#[cfg(not(target_os = "android"))]
 pub struct OAuth {
     id: String,
     secret: String,
     refresh: String,
     token: tokio::sync::Mutex<(String, std::time::Instant)>,
-}
-#[cfg(target_os = "android")]
-pub struct OAuth {
-    pub account: String,
 }
 impl Account {
     pub fn active(&self) -> bool {
@@ -38,36 +28,6 @@ impl Account {
     pub fn web(&self) -> bool {
         !self.cookies.is_empty()
     }
-    #[cfg(target_os = "android")]
-    pub async fn browser(paths: &Paths, browser: &str) -> Result<Self> {
-        let saved = paths.tools.join("session.txt");
-        if browser == "import" {
-            let chosen = crate::android::document("cookies")
-                .await?
-                .context("No se eligió un archivo")?;
-            let text = tokio::fs::read_to_string(&chosen).await?;
-            let _ = tokio::fs::remove_file(chosen).await;
-            let account = Self::from_cookie_text(&text)?;
-            let mut filtered = String::from("# Netscape HTTP Cookie File\n");
-            for line in text.lines().filter(|s| {
-                matches!(
-                    s.trim_start_matches("#HttpOnly_")
-                        .split('\t')
-                        .next()
-                        .unwrap_or("")
-                        .trim_start_matches('.'),
-                    "youtube.com" | "www.youtube.com"
-                )
-            }) {
-                filtered.push_str(line);
-                filtered.push('\n');
-            }
-            tokio::fs::write(saved, filtered).await?;
-            return Ok(account);
-        }
-        Self::from_cookie_text(&tokio::fs::read_to_string(saved).await?)
-    }
-    #[cfg(not(target_os = "android"))]
     pub async fn browser(paths: &Paths, browser: &str) -> Result<Self> {
         ensure!(
             ["firefox", "chrome", "edge", "brave"].contains(&browser),
@@ -92,7 +52,6 @@ impl Account {
         }
         Err(anyhow::anyhow!("No se pudo abrir la sesión de {browser}"))
     }
-    #[cfg(not(target_os = "android"))]
     async fn extract(paths: &Paths, spec: &str, browser: &str) -> Result<String> {
         let dir = tempfile::tempdir()?;
         let file = dir.path().join("session.txt");
@@ -188,7 +147,6 @@ impl Account {
 /// keyring from the desktop environment, which fails on Wayland compositors it
 /// does not recognise (Hyprland, Sway...). Try the keyrings explicitly instead
 /// of leaving those users without a session.
-#[cfg(not(target_os = "android"))]
 fn browser_specs(browser: &str) -> Vec<String> {
     let mut specs = vec![browser.to_owned()];
     if cfg!(target_os = "linux") && browser != "firefox" {
@@ -197,7 +155,6 @@ fn browser_specs(browser: &str) -> Vec<String> {
     }
     specs
 }
-#[cfg(not(target_os = "android"))]
 impl OAuth {
     pub async fn login(http: &reqwest::Client, id: String, secret: String) -> Result<Account> {
         ensure!(
@@ -302,58 +259,6 @@ impl OAuth {
     }
 }
 
-#[cfg(target_os = "android")]
-impl OAuth {
-    fn for_account(account: String) -> Option<Account> {
-        (!account.is_empty()).then(|| Account {
-            oauth: Some(Arc::new(Self { account })),
-            ..Account::default()
-        })
-    }
-
-    pub fn remembered() -> Result<Option<Account>> {
-        Ok(Self::for_account(crate::android::call("googleSaved", "")?))
-    }
-
-    pub async fn connect(http: &reqwest::Client) -> Result<Option<Account>> {
-        #[derive(serde::Deserialize)]
-        struct Grant {
-            account: String,
-            token: String,
-        }
-        let grant =
-            tokio::task::spawn_blocking(|| crate::android::call("googleConnect", "")).await??;
-        // Dismissing Google's account or consent screen leaves the current session intact.
-        if grant.is_empty() {
-            return Ok(None);
-        }
-        let grant: Grant = serde_json::from_str(&grant)?;
-        // Verify access to YouTube itself before replacing a previously working account.
-        let r = http
-            .get("https://www.googleapis.com/youtube/v3/channels")
-            .query(&[
-                ("part", "id"),
-                ("mine", "true"),
-                ("maxResults", "1"),
-                ("fields", "kind"),
-            ])
-            .bearer_auth(grant.token)
-            .send()
-            .await?;
-        ensure!(
-            Self::response(r).await?["kind"] == "youtube#channelListResponse",
-            "YouTube no pudo confirmar el acceso a esta cuenta."
-        );
-        Ok(Self::for_account(grant.account))
-    }
-
-    async fn access_token(&self, _: &reqwest::Client, rejected: Option<&str>) -> Result<String> {
-        let args =
-            json!({"account": self.account, "rejected": rejected.unwrap_or_default()}).to_string();
-        tokio::task::spawn_blocking(move || crate::android::call("googleToken", &args)).await?
-    }
-}
-
 impl OAuth {
     pub async fn call(
         &self,
@@ -410,7 +315,7 @@ impl OAuth {
     }
 }
 
-#[cfg(all(test, not(target_os = "android")))]
+#[cfg(test)]
 mod tests {
     use super::browser_specs;
 

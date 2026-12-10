@@ -140,7 +140,6 @@ impl App {
     }
     pub(super) fn tick_video(&mut self, frame: &mut eframe::Frame) {
         let Some(w) = &mut self.watch else { return };
-        #[cfg(not(target_os = "android"))]
         crate::diag::stage(crate::diag::Stage::Player);
         if !w.started && w.error.is_empty() && (w.media.is_some() || w.file.is_some()) {
             let result = (|| -> Result<()> {
@@ -155,10 +154,7 @@ impl App {
                 if let Some(p) = &mut self.player {
                     p.set_resume(w.resume_volume, w.resume_paused)?;
                     if let Some(f) = &w.file {
-                        #[cfg(not(target_os = "android"))]
                         p.offline(f, w.start, &self.settings)?;
-                        #[cfg(target_os = "android")]
-                        p.offline_card(f, &w.card, w.start, &self.settings)?;
                     } else if let Some(m) = &w.media {
                         let quality = if w.quality != 0 {
                             w.quality
@@ -191,14 +187,6 @@ impl App {
         }
         let Some(p) = &mut self.player else { return };
         p.tick();
-        #[cfg(target_os = "android")]
-        if p.stopped {
-            self.stop_video();
-            if matches!(self.route, Route::Watch(_) | Route::Shorts) {
-                self.enter(Route::History);
-            }
-            return;
-        }
         if p.forbidden && w.file.is_none() && !w.retried {
             w.retried = true;
             w.start = p.pos;
@@ -296,12 +284,7 @@ impl App {
                 w.resume_paused = p.paused;
                 p.hide();
             }
-            // Desktop changes mpv backends; Android keeps its foreground service
-            // and replaces the source, so an old stop cannot cancel the new load.
-            #[cfg(not(target_os = "android"))]
-            {
-                self.player = None;
-            }
+            self.player = None;
             w.started = false;
             w.finished = false;
             w.error.clear();
@@ -318,38 +301,30 @@ impl App {
         self.ctx.send_viewport_cmd(V::Fullscreen(self.full));
     }
     pub fn toggle_pip(&mut self) {
-        #[cfg(target_os = "android")]
-        {
-            let result = crate::android::call("pip", "");
-            self.feedback(result);
+        if self.full {
+            self.full = false;
+            self.ctx.send_viewport_cmd(V::Fullscreen(false));
         }
-        #[cfg(not(target_os = "android"))]
-        {
-            if self.full {
-                self.full = false;
-                self.ctx.send_viewport_cmd(V::Fullscreen(false));
-            }
-            self.pip = !self.pip;
-            if self.pip {
-                self.prev_size = self.ctx.input(|i| i.screen_rect().size());
-            }
-            let size = if self.pip {
-                egui::vec2(440., 248.)
-            } else {
-                self.prev_size
-            };
-            self.ctx.send_viewport_cmd(V::MinInnerSize(if self.pip {
-                egui::vec2(240., 135.)
-            } else {
-                egui::vec2(640., 420.)
-            }));
-            self.ctx.send_viewport_cmd(V::InnerSize(size));
-            self.ctx.send_viewport_cmd(V::WindowLevel(if self.pip {
-                egui::WindowLevel::AlwaysOnTop
-            } else {
-                egui::WindowLevel::Normal
-            }));
+        self.pip = !self.pip;
+        if self.pip {
+            self.prev_size = self.ctx.input(|i| i.screen_rect().size());
         }
+        let size = if self.pip {
+            egui::vec2(440., 248.)
+        } else {
+            self.prev_size
+        };
+        self.ctx.send_viewport_cmd(V::MinInnerSize(if self.pip {
+            egui::vec2(240., 135.)
+        } else {
+            egui::vec2(640., 420.)
+        }));
+        self.ctx.send_viewport_cmd(V::InnerSize(size));
+        self.ctx.send_viewport_cmd(V::WindowLevel(if self.pip {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        }));
     }
     pub fn short_step(&mut self, dir: isize) {
         let Some(ix) = self.short_ix.checked_add_signed(dir) else {

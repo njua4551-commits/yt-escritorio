@@ -16,14 +16,7 @@ use std::{
 use tempfile::NamedTempFile;
 use tokio::io::AsyncWriteExt;
 
-#[cfg(not(target_os = "android"))]
 pub mod desktop;
-#[cfg(target_os = "android")]
-mod mobile;
-#[cfg(not(target_os = "android"))]
-use desktop as platform;
-#[cfg(target_os = "android")]
-use mobile as platform;
 
 const REPO: &str = "njua4551-commits/yt-escritorio";
 pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -77,7 +70,7 @@ pub async fn check(
     mode: Check,
     progress: Arc<AtomicU8>,
 ) -> Result<Checked> {
-    let dir = platform::directory(&paths);
+    let dir = desktop::directory(&paths);
     fs::create_dir_all(&dir)?;
     let lock = fs::OpenOptions::new()
         .create(true)
@@ -91,8 +84,8 @@ pub async fn check(
         }
         Err(e) => return Err(e.into()),
     }
-    let installed = platform::installed()?;
-    let pending = platform::pending(&dir, &installed)?;
+    let installed = desktop::installed()?;
+    let pending = desktop::pending(&dir, &installed)?;
     if mode == Check::Cached {
         return Ok(Checked {
             ready: pending,
@@ -130,7 +123,7 @@ pub async fn check(
         if pending.as_ref().is_some_and(|v| *v >= version) {
             return Ok(pending.clone());
         }
-        let name = platform::asset();
+        let name = desktop::asset();
         let asset = release
             .assets
             .iter()
@@ -140,7 +133,7 @@ pub async fn check(
         let tmp = download(&client, &url, asset, &dir, &progress).await?;
         progress.store(102, Ordering::Relaxed);
         let path = dir.clone();
-        tokio::task::spawn_blocking(move || platform::stage(tmp, &path, &version)).await?
+        tokio::task::spawn_blocking(move || desktop::stage(tmp, &path, &version)).await?
     }
     .await;
     match result {
@@ -179,13 +172,7 @@ async fn download(
         asset.size > 0 && asset.size <= 1024 * 1024 * 1024,
         "Tamaño de actualización no válido"
     );
-    let tmp = tempfile::Builder::new()
-        .suffix(if cfg!(target_os = "android") {
-            ".apk"
-        } else {
-            ".zip"
-        })
-        .tempfile_in(dir)?;
+    let tmp = tempfile::Builder::new().suffix(".zip").tempfile_in(dir)?;
     let mut file = tokio::fs::File::from_std(tmp.reopen()?);
     let mut stream = client
         .get(url)

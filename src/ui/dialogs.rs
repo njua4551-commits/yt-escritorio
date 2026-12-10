@@ -82,7 +82,6 @@ pub fn show(a: &mut App, ctx: &Context, safe: Rect) {
     }
 }
 
-#[cfg(not(target_os = "android"))]
 fn session(a: &mut App, ui: &mut Ui) {
     if a.api.account.active() {
         ui.label("La cuenta está conectada.");
@@ -124,91 +123,6 @@ fn session(a: &mut App, ui: &mut Ui) {
     }
 }
 
-#[cfg(any(target_os = "android", test))]
-enum MobileSignIn {
-    Google,
-    Import,
-    Skip,
-}
-
-#[cfg(any(target_os = "android", test))]
-fn mobile_sign_in(
-    ui: &mut Ui,
-    google_registered: bool,
-    error: Option<&str>,
-) -> Option<MobileSignIn> {
-    let mut action = None;
-    if google_registered {
-        ui.label("Conectá tu cuenta para ver tus suscripciones y playlists en este teléfono.");
-        if ui
-            .add(Button::new("Iniciar sesión con Google").min_size(vec2(ui.available_width(), 48.)))
-            .clicked()
-        {
-            action = Some(MobileSignIn::Google);
-        }
-    } else {
-        ui.label("El inicio directo con Google todavía no está disponible en esta app.");
-    }
-    ui.label("Si ya tenés un archivo de sesión de YouTube, podés importarlo para ver tus suscripciones y playlists acá.");
-    if ui
-        .add(Button::new("Importar archivo de sesión").min_size(vec2(ui.available_width(), 48.)))
-        .clicked()
-    {
-        action = Some(MobileSignIn::Import);
-    }
-    if let Some(error) = error {
-        ui.label(error);
-    }
-    if ui
-        .add(Button::new("Seguir sin cuenta").min_size(vec2(0., 48.)))
-        .clicked()
-    {
-        action = Some(MobileSignIn::Skip);
-    }
-    action
-}
-
-#[cfg(target_os = "android")]
-fn session(a: &mut App, ui: &mut Ui) {
-    let google_registered = option_env!("YT_ANDROID_GOOGLE_REGISTERED") == Some("1");
-    if a.api.account.active() {
-        let label = if let Some(oauth) = &a.api.account.oauth {
-            ui.label("Cuenta de Google guardada en este teléfono:");
-            ui.label(&oauth.account);
-            "Volver a conectar con Google"
-        } else {
-            ui.label("Estás usando una sesión importada.");
-            "Usar una cuenta de Google"
-        };
-        if (google_registered || a.api.account.oauth.is_some())
-            && ui.add(Button::new(label).min_size(vec2(0., 48.))).clicked()
-        {
-            a.login_google();
-        }
-        if let Some(error) = &a.google_error {
-            ui.label(error);
-        }
-        if ui
-            .add(Button::new("Cerrar sesión").min_size(vec2(0., 48.)))
-            .clicked()
-        {
-            a.logout();
-            a.dialog = Dialog::None;
-        }
-    } else {
-        match mobile_sign_in(ui, google_registered, a.google_error.as_deref()) {
-            Some(MobileSignIn::Google) => a.login_google(),
-            Some(MobileSignIn::Import) => {
-                a.google_error = None;
-                a.login_browser("import".into());
-            }
-            Some(MobileSignIn::Skip) => a.dialog = Dialog::None,
-            None => {}
-        }
-    }
-}
-
-#[cfg(not(target_os = "android"))]
 fn manual_oauth(a: &mut App, ui: &mut Ui) {
     CollapsingHeader::new("Conectar con Google OAuth").show(ui, |ui| {
         ui.label("Necesitás una credencial de aplicación de escritorio con YouTube Data API v3 habilitada.");
@@ -382,81 +296,6 @@ fn body(a: &mut App, d: Dialog, ui: &mut Ui) {
                         }
                     },
                 );
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn session_dialog_stays_inside_the_visible_phone_area() {
-        for google_registered in [false, true] {
-            check_phone_dialog(google_registered);
-        }
-    }
-
-    fn check_phone_dialog(google_registered: bool) {
-        let ctx = Context::default();
-        for (width, height, left, top, right, bottom) in [
-            (390., 800., 0., 24., 0., 24.),
-            (320., 640., 0., 24., 0., 24.),
-            (280., 640., 0., 24., 0., 355.),
-            (720., 320., 36., 0., 24., 20.),
-        ] {
-            let safe = Rect::from_min_max(pos2(left, top), pos2(width - right, height - bottom));
-            // The same open modal is relaid out on rotation and on keyboard resize.
-            for pass in 0..4 {
-                let input = RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
-                    ..Default::default()
-                };
-                let output = ctx.run(input, |ctx| {
-                    let mut content = Rect::NOTHING;
-                    let response = panel(ctx, safe, "Cuenta de YouTube", |ui| {
-                        content = ui
-                            .scope(|ui| {
-                                mobile_sign_in(
-                                    ui,
-                                    google_registered,
-                                    Some("No se pudo conectar la cuenta."),
-                                )
-                            })
-                            .response
-                            .rect;
-                    });
-                    if pass == 3 {
-                        let outer = response.response.rect;
-                        assert!(
-                            safe.shrink(15.).contains_rect(outer),
-                            "Diálogo {outer:?}, área visible {safe:?}"
-                        );
-                        assert!((outer.center() - safe.center()).length() < 2.);
-                        assert!(
-                            content.left() >= outer.left() + 15.
-                                && content.right() <= outer.right() - 15.,
-                            "Formulario {content:?}, diálogo {outer:?}"
-                        );
-                        if safe.height() > 400. {
-                            assert!(
-                                outer.shrink(12.).contains_rect(content),
-                                "Formulario recortado: {content:?}, diálogo {outer:?}"
-                            );
-                        }
-                    }
-                });
-                if pass == 3 && safe.height() > 400. {
-                    let visible = |label: &str| {
-                        output.shapes.iter().any(
-                            |s| matches!(&s.shape, Shape::Text(t) if t.galley.job.text == label),
-                        )
-                    };
-                    assert!(visible("Importar archivo de sesión"));
-                    assert_eq!(visible("Iniciar sesión con Google"), google_registered);
-                    assert!(!visible("Mis suscripciones") && !visible("Mis playlists"));
-                }
             }
         }
     }

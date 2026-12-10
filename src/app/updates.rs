@@ -10,8 +10,6 @@ pub struct AppUpdates {
     pub checked: bool,
     pub ready: Option<Version>,
     pub error: Option<String>,
-    #[cfg(target_os = "android")]
-    pub later: Option<Version>,
 }
 
 impl Default for AppUpdates {
@@ -23,8 +21,6 @@ impl Default for AppUpdates {
             checked: false,
             ready: None,
             error: None,
-            #[cfg(target_os = "android")]
-            later: None,
         }
     }
 }
@@ -73,7 +69,6 @@ impl App {
                     Ok(checked) => {
                         a.updates.next = Instant::now() + checked.next;
                         a.updates.checked = !checked.next.is_zero();
-                        #[cfg(not(target_os = "android"))]
                         if let Some(v) = &checked.ready
                             && checked.ready != a.updates.ready
                         {
@@ -87,29 +82,6 @@ impl App {
                         a.updates.next = Instant::now() + updates::RETRY;
                         a.updates.error = Some(e);
                     }
-                }
-            },
-        );
-    }
-
-    #[cfg(target_os = "android")]
-    pub fn install_app(&mut self) {
-        if self.updates.busy {
-            return;
-        }
-        self.updates.busy = true;
-        self.task(
-            async {
-                Ok(
-                    tokio::task::spawn_blocking(|| crate::android::call("installUpdate", ""))
-                        .await??,
-                )
-            },
-            |a, result| {
-                a.updates.busy = false;
-                if let Err(e) = result {
-                    a.message(&e);
-                    a.updates.error = Some(e);
                 }
             },
         );

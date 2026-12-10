@@ -1,7 +1,5 @@
-#[cfg(not(target_os = "android"))]
 use anyhow::Context;
 use anyhow::Result;
-#[cfg(not(target_os = "android"))]
 use directories::{ProjectDirs, UserDirs};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -14,23 +12,6 @@ pub struct Paths {
     pub downloads: PathBuf,
 }
 impl Paths {
-    #[cfg(target_os = "android")]
-    pub fn discover() -> Result<Self> {
-        let dir = crate::android::path("files")?;
-        let cache = crate::android::path("cache")?.join("miniaturas");
-        let tools = dir.join("bin");
-        let downloads = crate::android::path("downloads")?;
-        for p in [&cache, &tools, &downloads] {
-            std::fs::create_dir_all(p)?;
-        }
-        Ok(Self {
-            db: dir.join("biblioteca.sqlite3"),
-            tools,
-            cache,
-            downloads,
-        })
-    }
-    #[cfg(not(target_os = "android"))]
     pub fn discover() -> Result<Self> {
         let p = ProjectDirs::from("org", "Escritorio", "YT Escritorio")
             .context("Directorio de usuario no disponible")?;
@@ -98,7 +79,6 @@ impl Card {
         };
         format!("https://www.youtube.com/{path}{}", self.id)
     }
-    #[cfg(not(target_os = "android"))]
     pub fn public_video_link(&self, position: f64) -> Option<String> {
         if !self.local_source.is_empty()
             || !matches!(self.kind, Kind::Video | Kind::Short)
@@ -274,7 +254,7 @@ impl Default for Settings {
         Self {
             theme: "Sistema".into(),
             lang: "es".into(),
-            quality: if cfg!(target_os = "android") { 480 } else { 0 },
+            quality: 0,
             speed: 1.,
             music: false,
             autoplay: true,
@@ -284,7 +264,7 @@ impl Default for Settings {
             sub_color: "#FFFFFF".into(),
             sponsor: false,
             categories: vec!["sponsor".into()],
-            concurrency: if cfg!(target_os = "android") { 1 } else { 2 },
+            concurrency: 2,
             folder: PathBuf::new(),
             pause_history: false,
             browser: String::new(),
