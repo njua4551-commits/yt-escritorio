@@ -2,11 +2,11 @@
 
 [English](README.en.md) · [Descargar para PC](https://github.com/njua4551-commits/yt-escritorio/releases/latest) · [Consumo medido](#verificación-y-límites)
 
-Cliente no oficial de YouTube para Windows, macOS y Linux. Buscá videos y Shorts, leé comentarios, escuchá solo el audio o guardá contenido para verlo sin conexión. Las vistas se dibujan con Rust, egui y OpenGL; no hay navegador embebido. El historial y las playlists locales funcionan sin cuenta.
+Cliente no oficial de YouTube para Linux y Windows. Buscá videos y Shorts, leé comentarios, escuchá solo el audio o guardá contenido para verlo sin conexión. Las vistas se dibujan con Rust, egui y OpenGL; no hay navegador embebido. El historial y las playlists locales funcionan sin cuenta.
 
 ## Instalar en PC
 
-Descargá de [Releases](https://github.com/njua4551-commits/yt-escritorio/releases/latest) el **ZIP** de tu sistema y arquitectura, extraelo completo y abrí YT Escritorio. En Linux y macOS necesitás libmpv; las [dependencias por sistema](#compilar-escritorio) figuran más abajo. Si venís de 0.1.5 o anterior, hacé esta instalación una vez para recibir las próximas versiones desde la app.
+Descargá de [Releases](https://github.com/njua4551-commits/yt-escritorio/releases/latest) el **ZIP** para Linux (x86-64 o ARM64) o Windows (x86-64), extraelo completo y abrí YT Escritorio. En Linux necesitás libmpv; las [dependencias por sistema](#compilar-escritorio) figuran más abajo. Si venís de 0.1.5 o anterior, hacé esta instalación una vez para recibir las próximas versiones desde la app.
 
 ## Capturas
 
@@ -36,7 +36,7 @@ python3 scripts/build.py --install         # Linux: también registra «YT Escri
 | Sistema | Requisitos y salida |
 | --- | --- |
 | Linux | libmpv con cabeceras, `pkg-config`, OpenGL/EGL, Wayland o X11 y Xext, un portal de escritorio para el selector de archivos. El proveedor de integridad usa Node y canvas (puede requerir Cairo y Pango para compilar). La salida es `dist/yt-escritorio/yt-escritorio`. El lanzador instalado apunta a esa carpeta. |
-| macOS | Xcode Command Line Tools; instalá `mpv`, `ffmpeg`, `cmake` y `node` con Homebrew. Salida: `dist/YT Escritorio.app`, con firma ad hoc para uso local. libmpv y sus dependencias de Homebrew deben estar instaladas en el equipo de destino. |
+| macOS (solo desde el código fuente) | Xcode Command Line Tools; instalá `mpv`, `ffmpeg`, `cmake` y `node` con Homebrew. Salida: `dist/YT Escritorio.app`, con firma ad hoc para uso local. libmpv y sus dependencias de Homebrew deben estar instaladas en el equipo de destino. |
 | Windows | Rust MSVC, Visual Studio Build Tools con C++, CMake, FFmpeg y Node en `PATH`. Ejecutá `py -3 scripts/build.py`; el script descarga libmpv, comprueba su SHA-256 y genera `mpv.lib` para MSVC. El ejecutable y las DLL quedan en `dist/yt-escritorio/`. Para usar otra copia de libmpv, indicá su biblioteca de importación en `LIB` y sus DLL en `MPV_DLL_DIR`. |
 
 El ejecutable acepta una búsqueda, una URL o un archivo local:
@@ -48,9 +48,9 @@ El ejecutable acepta una búsqueda, una URL o un archivo local:
 
 El sidecar `yt-dlp` y sus actualizaciones se verifican con SHA-256. El proveedor `bgutil` empaquetado se ejecuta bajo demanda, sin mantener un servidor Node abierto. El dictado usa Whisper local; el modelo se descarga en el primer uso.
 
-[Compilaciones nativas](https://github.com/njua4551-commits/yt-escritorio/actions/workflows/desktop.yml) muestra el resultado de compilar el ejecutable y correr las pruebas locales en Windows y macOS.
+[Compilaciones nativas](https://github.com/njua4551-commits/yt-escritorio/actions/workflows/desktop.yml) muestra el resultado de compilar el ejecutable y correr las pruebas locales en Linux y Windows.
 
-Para mantenedores: [el workflow de publicación](.github/workflows/desktop-release.yml) publica los cinco ZIP y `SHA256SUMS.txt` cuando se sube un tag `vX.Y.Z` que coincide con `Cargo.toml`. Hay paquetes para Linux y macOS (x86-64 y ARM64), y Windows x86-64. `python3 scripts/build.py --archive` genera el ZIP de la plataforma local.
+Para mantenedores: [el workflow de publicación](.github/workflows/desktop-release.yml) publica los tres ZIP y `SHA256SUMS.txt` cuando se sube un tag `vX.Y.Z` que coincide con `Cargo.toml`. `python3 scripts/build.py --archive` genera el ZIP de la plataforma local.
 
 ## Estructura
 

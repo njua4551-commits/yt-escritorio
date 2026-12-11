@@ -21,8 +21,6 @@ jobs:
           - {os: ubuntu-24.04, platform: linux-x86_64}
           - {os: ubuntu-24.04-arm, platform: linux-aarch64}
           - {os: windows-2025, platform: windows-x86_64}
-          - {os: macos-15, platform: macos-aarch64}
-          - {os: macos-15-intel, platform: macos-x86_64}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
@@ -47,9 +45,6 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y libmpv-dev libxext-dev libxkbcommon-dev libwayland-dev libegl-dev \
             libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev ffmpeg
-      - name: Native dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: brew install mpv ffmpeg cairo pango
       - name: Locate FFmpeg binaries (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -87,7 +82,7 @@ jobs:
         run: |
           set -euo pipefail
           packages=()
-          for platform in linux-x86_64 linux-aarch64 windows-x86_64 macos-aarch64 macos-x86_64; do
+          for platform in linux-x86_64 linux-aarch64 windows-x86_64; do
             file="YT-Escritorio-$platform.zip"
             test -s "$file"
             packages+=("$file")
