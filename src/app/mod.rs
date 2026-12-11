@@ -1,6 +1,7 @@
 mod history;
 mod library;
 mod playback;
+mod session;
 mod updates;
 use crate::{
     account::Account,
@@ -15,6 +16,7 @@ use crate::{
 };
 use anyhow::Result;
 use eframe::egui;
+pub use session::LoginStatus;
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
@@ -123,6 +125,8 @@ pub struct App {
     pub settings: Settings,
     pub updates: AppUpdates,
     pub api: Api,
+    login: session::Login,
+    account_revision: u64,
     pub rt: tokio::runtime::Runtime,
     pub images: Images,
     pub queue: Queue,
@@ -205,6 +209,8 @@ impl App {
             settings,
             updates: Default::default(),
             api,
+            login: Default::default(),
+            account_revision: 0,
             rt,
             images,
             queue,
@@ -264,11 +270,8 @@ impl App {
             needs_scroll: false,
             jobs_at: Instant::now(),
         };
+        a.restore_browser();
         a.reload();
-        if !a.api.account.active() && !a.settings.browser.is_empty() {
-            let browser = a.settings.browser.clone();
-            a.login_browser(browser);
-        }
         if a.settings.update {
             a.update_tool(false);
         }
@@ -363,6 +366,7 @@ impl App {
         let api = self.api.clone();
         let route = self.route.clone();
         match &route {
+            Route::Home if self.restoring_home() => return,
             Route::Watch(id) => {
                 let card = self.db.card(id).ok().flatten().unwrap_or_else(|| Card {
                     id: id.clone(),
@@ -562,6 +566,7 @@ impl App {
         while let Ok(f) = self.rx.try_recv() {
             f(self);
         }
+        self.retry_browser_when_due();
         self.schedule_update();
         self.images.tick(&self.ctx);
         if self

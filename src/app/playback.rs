@@ -54,9 +54,10 @@ impl App {
         let Some(w) = &mut self.watch else { return };
         w.info_error.clear();
         let rating_revision = w.rating_revision;
+        let account = self.account_revision;
         let (id, api, serial) = (w.card.id.clone(), self.api.clone(), self.serial);
         self.task(async move { api.watch(&id).await }, move |a, r| {
-            if a.serial != serial {
+            if a.serial != serial || a.account_revision != account {
                 return;
             }
             let Some(w) = &mut a.watch else { return };
@@ -87,6 +88,7 @@ impl App {
         w.error.clear();
         w.media = None;
         w.started = false;
+        let account = self.account_revision;
         let (id, p, b, x, serial) = (
             w.card.id.clone(),
             self.paths.clone(),
@@ -98,6 +100,7 @@ impl App {
             async move { x.resolve(&p, &id, &b, force).await },
             move |a, r| {
                 if a.serial == serial
+                    && a.account_revision == account
                     && let Some(w) = &mut a.watch
                 {
                     match r {
@@ -434,12 +437,13 @@ impl App {
         }
         thread.busy = true;
         thread.error.clear();
+        let account = self.account_revision;
         let (api, serial) = (self.api.clone(), self.serial);
         let requested = token.clone();
         self.task(
             async move { api.comments(&requested).await },
             move |a, r| {
-                if serial != a.serial {
+                if serial != a.serial || account != a.account_revision {
                     return;
                 }
                 let Some(w) = &mut a.watch else { return };
@@ -519,10 +523,11 @@ impl App {
             w.comments.data.post.clone()
         };
         let (api, vid, serial) = (self.api.clone(), w.card.id.clone(), self.serial);
+        let account = self.account_revision;
         self.task(
             async move { api.comment(&vid, parent.as_deref(), action, &msg).await },
             move |a, r| {
-                if serial != a.serial {
+                if serial != a.serial || account != a.account_revision {
                     return;
                 }
                 let Some(w) = &mut a.watch else { return };

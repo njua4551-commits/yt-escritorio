@@ -36,14 +36,11 @@ impl Account {
     pub fn browser_source(&self) -> &str {
         &self.browser_source
     }
-    pub async fn browser(paths: &Paths, browser: &str) -> Result<Self> {
-        ensure!(
-            ["firefox", "chrome", "edge", "brave"].contains(&browser),
-            "Navegador no admitido"
-        );
+    pub async fn browser(paths: &Paths, saved: &str) -> Result<Self> {
+        let browser = browser_name(saved).context("Navegador no admitido")?;
         let mut invalid = None;
         let mut failed = None;
-        for spec in browser_specs(browser) {
+        for spec in browser_specs(saved) {
             match Self::extract(paths, &spec, browser).await {
                 Ok(text) => match Self::from_cookie_text(&text, spec) {
                     Ok(account) => return Ok(account),
@@ -61,32 +58,33 @@ impl Account {
         Err(anyhow::anyhow!("No se pudo abrir la sesión de {browser}"))
     }
     async fn extract(paths: &Paths, spec: &str, browser: &str) -> Result<String> {
-        let dir = tempfile::tempdir()?;
-        let file = dir.path().join("session.txt");
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new()?;
+        writeln!(file, "# Netscape HTTP Cookie File")?;
+        let file = file.into_temp_path();
         let out = tokio::time::timeout(
             Duration::from_secs(70),
             ytdlp(paths)?
                 .args(["--cookies-from-browser", spec, "--cookies"])
                 .arg(&file)
-                .args([
-                    "--flat-playlist",
-                    "--playlist-items",
-                    "1",
-                    "--skip-download",
-                    "--quiet",
-                    "https://www.youtube.com/feed/subscriptions",
-                ])
+                .arg("--quiet")
                 .output(),
         )
-        .await??;
+        .await
+        .with_context(|| format!("El navegador {browser} no respondió a tiempo."))??;
+        // The documented cookie-only export writes the jar on exit. Some
+        // yt-dlp versions then return usage status 2 because there was no URL.
         ensure!(
-            out.status.success(),
+            out.status.success()
+                || (out.status.code() == Some(2)
+                    && String::from_utf8_lossy(&out.stderr).contains("at least one URL")),
             "No se pudo abrir la sesión de {browser}. Comprobá el perfil, el llavero y que hayas iniciado sesión en YouTube."
         );
         Ok(tokio::fs::read_to_string(file).await?)
     }
     fn from_cookie_text(text: &str, browser_source: String) -> Result<Self> {
         let mut cookies = BTreeMap::new();
+        let now = chrono::Utc::now().timestamp();
         for line in text.lines() {
             let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
             let f: Vec<_> = line.splitn(7, '\t').collect();
@@ -96,6 +94,8 @@ impl Account {
                     "youtube.com" | "www.youtube.com"
                 )
                 && f[2] == "/"
+                && (f[4].is_empty() || f[4].parse::<i64>().is_ok_and(|t| t == 0 || t > now))
+                && !f[6].is_empty()
             {
                 cookies.insert(
                     f[5].to_owned(),
@@ -170,15 +170,29 @@ impl Account {
     }
 }
 
+pub fn browser_name(source: &str) -> Option<&'static str> {
+    match source.split('+').next()? {
+        "firefox" => Some("Firefox"),
+        "chrome" => Some("Chrome"),
+        "edge" => Some("Edge"),
+        "brave" => Some("Brave"),
+        _ => None,
+    }
+}
+
 /// Chromium keeps its cookie key in the desktop keyring. yt-dlp guesses the
 /// keyring from the desktop environment, which fails on Wayland compositors it
 /// does not recognise (Hyprland, Sway...). Try the keyrings explicitly instead
 /// of leaving those users without a session.
-fn browser_specs(browser: &str) -> Vec<String> {
+fn browser_specs(saved: &str) -> Vec<String> {
+    let browser = saved.split('+').next().unwrap_or(saved);
     let mut specs = vec![browser.to_owned()];
     if cfg!(target_os = "linux") && browser != "firefox" {
         specs.push(format!("{browser}+gnomekeyring"));
         specs.push(format!("{browser}+kwallet"));
+    }
+    if let Some(index) = specs.iter().position(|spec| spec == saved) {
+        specs[..=index].rotate_right(1);
     }
     specs
 }
@@ -344,7 +358,7 @@ impl OAuth {
 
 #[cfg(test)]
 mod tests {
-    use super::browser_specs;
+    use super::{Account, browser_specs};
 
     #[test]
     fn chromium_retries_every_desktop_keyring() {
@@ -353,8 +367,23 @@ mod tests {
         assert_eq!(specs[0], "brave");
         if cfg!(target_os = "linux") {
             assert_eq!(specs[1..], ["brave+gnomekeyring", "brave+kwallet"]);
+            assert_eq!(
+                browser_specs("brave+gnomekeyring"),
+                ["brave+gnomekeyring", "brave", "brave+kwallet"]
+            );
         } else {
             assert_eq!(specs.len(), 1);
+        }
+    }
+
+    #[test]
+    fn browser_session_requires_an_unexpired_youtube_cookie() {
+        for (expires, expected) in [("0", true), ("", true), ("4102444800", true), ("1", false)] {
+            let text = format!("#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t{expires}\tSAPISID\ttest");
+            assert_eq!(
+                Account::from_cookie_text(&text, "firefox".into()).is_ok(),
+                expected
+            );
         }
     }
 }

@@ -21,14 +21,8 @@ pub fn view(a: &mut App, ui: &mut Ui) {
         "Ajustes"
     });
     ui.add_space(8.);
-    let action = form(
-        ui,
-        &mut a.settings,
-        a.api.account.active(),
-        a.working,
-        &a.updates,
-    )
-    .inner;
+    let has_session = a.api.account.active() || a.restoring_home();
+    let action = form(ui, &mut a.settings, has_session, a.working, &a.updates).inner;
     if before != a.settings {
         if a.settings.pause_history || !a.settings.sync_history {
             a.stop_history_sync();

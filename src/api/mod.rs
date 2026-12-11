@@ -19,7 +19,7 @@ fn check_browser_session(page: &V) -> Result<()> {
         page.pointer("/responseContext/mainAppWebResponseContext/loggedOut")
             .and_then(V::as_bool)
             != Some(true),
-        "YouTube no reconoció tu sesión. Volvé a conectar el navegador."
+        "YouTube no reconoció tu sesión. Comprobá que hayas iniciado sesión en YouTube en ese navegador."
     );
     Ok(())
 }
@@ -99,6 +99,9 @@ impl Api {
                 "YouTube no entregó los datos de esta página. Comprobá la conexión o la sesión.",
             )?;
         verify(&v)?;
+        if path == "/" && self.account.web() {
+            check_home_session(&v, &body)?;
+        }
         if let Some(ctx) = embedded(&body, "\"INNERTUBE_CONTEXT\":") {
             self.context.write().await.remember(&v, Arc::new(ctx));
         }
@@ -137,15 +140,21 @@ impl Api {
         Ok(v)
     }
     pub async fn home(&self) -> Result<Page> {
-        let v = self.document("/", &[]).await?;
-        let mut p = page(&v["contents"]);
+        let p = self.home_page().await?;
         if p.items.is_empty() {
-            p = self
-                .search("música popular Argentina", &Filters::default())
-                .await?;
-            p.note="YouTube todavía no ofrece recomendaciones. Estás viendo una selección de búsqueda: música popular en Argentina.".into();
-            p.title = "Explorar".into();
+            return self.explore().await;
         }
+        Ok(p)
+    }
+    pub async fn home_page(&self) -> Result<Page> {
+        Ok(page(&self.document("/", &[]).await?["contents"]))
+    }
+    pub async fn explore(&self) -> Result<Page> {
+        let mut p = self
+            .search("música popular Argentina", &Filters::default())
+            .await?;
+        p.note = "YouTube todavía no ofrece recomendaciones. Estás viendo una selección de búsqueda: música popular en Argentina.".into();
+        p.title = "Explorar".into();
         Ok(p)
     }
     pub async fn search(&self, q: &str, f: &Filters) -> Result<Page> {
@@ -402,6 +411,33 @@ fn embedded(html: &str, marker: &str) -> Option<V> {
         .into_iter::<V>()
         .next()?
         .ok()
+}
+fn check_home_session(page: &V, html: &str) -> Result<()> {
+    check_browser_session(page)?;
+    // Some Home responses omit loggedOut when false but still declare
+    // LOGGED_IN in the web client configuration.
+    let logged_out = page
+        .pointer("/responseContext/mainAppWebResponseContext/loggedOut")
+        .and_then(V::as_bool);
+    let logged_in = embedded(html, "\"LOGGED_IN\":").and_then(|v| v.as_bool());
+    ensure!(
+        logged_in != Some(false) && (logged_out == Some(false) || logged_in == Some(true)),
+        "No se pudo confirmar la sesión de YouTube en ese navegador."
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn restoring_home_requires_a_positive_sign_in_signal() {
+    let state =
+        |out: bool| json!({"responseContext":{"mainAppWebResponseContext":{"loggedOut":out}}});
+    let config = r#"ytcfg.set({"LOGGED_IN":true});"#;
+    assert!(check_home_session(&state(false), "").is_ok());
+    assert!(check_home_session(&V::Null, config).is_ok());
+    assert!(check_home_session(&V::Null, "").is_err());
+    assert!(check_home_session(&state(true), config).is_err());
+    assert!(check_home_session(&state(false), r#"{"LOGGED_IN":false}"#).is_err());
 }
 fn verify(v: &V) -> Result<()> {
     if let Some(m) = v.pointer("/error/message").and_then(V::as_str) {

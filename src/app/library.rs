@@ -1,5 +1,5 @@
 use super::*;
-use crate::{account::OAuth, resources};
+use crate::resources;
 use anyhow::{Context, ensure};
 use rusqlite::params;
 impl App {
@@ -121,66 +121,6 @@ impl App {
             a.working = false;
             a.message(r.unwrap_or_else(|e| e));
         });
-    }
-    pub fn login_browser(&mut self, b: String) {
-        if self.working {
-            return;
-        }
-        self.working = true;
-        let p = self.paths.clone();
-        let name = b.clone();
-        self.task(
-            async move { Account::browser(&p, &b).await },
-            move |a, r| a.session(r, name),
-        );
-    }
-    pub fn login_oauth(&mut self) {
-        if self.working {
-            return;
-        }
-        self.working = true;
-        let (h, id, secret) = (
-            self.api.http.clone(),
-            self.oauth_id.trim().to_string(),
-            std::mem::take(&mut self.oauth_secret),
-        );
-        self.task(async move { OAuth::login(&h, id, secret).await }, |a, r| {
-            a.session(r, String::new())
-        });
-    }
-    fn session(&mut self, r: Reply<Account>, browser: String) {
-        self.working = false;
-        match r {
-            Ok(account) => match Api::new(account, &self.settings.lang) {
-                Ok(api) => {
-                    self.stop_history_sync();
-                    self.remote_subs = api.account.active();
-                    self.remote_history = api.account.web();
-                    self.api = api;
-                    self.settings.browser = browser;
-                    self.persist();
-                    if matches!(self.dialog, Dialog::Session) {
-                        self.dialog = Dialog::None;
-                    }
-                    self.reload();
-                    self.message("Sesión conectada");
-                }
-                Err(e) => self.message(e.to_string()),
-            },
-            Err(e) => self.message(e),
-        }
-    }
-    pub fn logout(&mut self) {
-        if let Ok(api) = Api::new(Account::default(), &self.settings.lang) {
-            self.stop_history_sync();
-            self.api = api;
-            self.settings.browser.clear();
-            self.persist();
-            self.remote_subs = false;
-            self.remote_history = false;
-            self.reload();
-            self.message("Sesión cerrada");
-        }
     }
     fn show_rating(&mut self, id: &str, rating: Rating) {
         if let Some(w) = &mut self.watch

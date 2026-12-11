@@ -471,9 +471,17 @@ fn header(a: &mut App, ui: &mut Ui) {
             if icon(ui, ic::MINUS, "Minimizar").clicked() {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
             }
+            let session_status = a.login_status().label(a.settings.lang == "en");
+            let account_label = session_status
+                .as_deref()
+                .unwrap_or(if a.api.account.active() {
+                    "Cuenta"
+                } else {
+                    "Iniciar sesión"
+                });
             if w > 950. {
-                if a.api.account.active() {
-                    if icon(ui, ic::USER_CIRCLE, "Cuenta").clicked() {
+                if a.api.account.active() || session_status.is_some() {
+                    if icon(ui, ic::USER_CIRCLE, account_label).clicked() {
                         a.dialog = Dialog::Session;
                     }
                 } else if ui
@@ -504,7 +512,7 @@ fn header(a: &mut App, ui: &mut Ui) {
                     a.input.clear();
                     a.dialog = Dialog::Create;
                 }
-            } else if icon(ui, ic::USER_CIRCLE, "Iniciar sesión").clicked() {
+            } else if icon(ui, ic::USER_CIRCLE, account_label).clicked() {
                 a.dialog = Dialog::Session;
             }
         },

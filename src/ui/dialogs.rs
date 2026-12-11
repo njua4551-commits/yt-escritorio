@@ -83,14 +83,56 @@ pub fn show(a: &mut App, ctx: &Context, safe: Rect) {
 }
 
 fn session(a: &mut App, ui: &mut Ui) {
+    use crate::app::LoginStatus;
+    let en = a.settings.lang == "en";
+    let status = a.login_status().label(en);
+    if let Some(label) = &status {
+        ui.horizontal(|ui| {
+            if matches!(a.login_status(), LoginStatus::Connecting(_)) {
+                ui.spinner();
+            }
+            ui.strong(label);
+        });
+    }
+    match a.login_status() {
+        LoginStatus::Retrying { error, .. } => {
+            ui.label(error);
+            small(
+                ui,
+                if en {
+                    "The app will try again automatically."
+                } else {
+                    "Se volverá a intentar automáticamente."
+                },
+            );
+            if ui
+                .button(if en { "Retry now" } else { "Reintentar ahora" })
+                .clicked()
+            {
+                a.restore_browser();
+            }
+        }
+        LoginStatus::Failed(error) => {
+            ui.label(error);
+        }
+        _ => {}
+    }
     if a.api.account.active() {
-        ui.label("La cuenta está conectada.");
+        if let Some(name) = crate::account::browser_name(a.api.account.browser_source()) {
+            ui.label(if en {
+                format!("Connected to {name}.")
+            } else {
+                format!("Sesión conectada con {name}.")
+            });
+        } else {
+            ui.label("La cuenta está conectada.");
+        }
         if ui.button("Cerrar sesión").clicked() {
             a.logout();
             a.dialog = Dialog::None;
         }
         ui.separator();
-    } else {
+    } else if status.is_none() {
         ui.label("Podés mirar videos, seguir canales y guardar playlists en este equipo sin iniciar sesión.");
         if a.youtube_link().is_some() {
             if ui.button("Abrir este video en YouTube ↗").clicked() {
@@ -104,7 +146,11 @@ fn session(a: &mut App, ui: &mut Ui) {
         ui.add_space(4.);
     }
     ui.strong("Conectar con tu navegador");
-    ui.label("Elegí el navegador donde ya iniciaste sesión en YouTube. La app usará esa sesión en este equipo.");
+    ui.label(if en {
+        "Choose the browser where you use YouTube. The app will remember it next time."
+    } else {
+        "Elegí el navegador donde usás YouTube. La app lo recordará la próxima vez."
+    });
     ui.horizontal_wrapped(|ui| {
         for (id, name) in [
             ("firefox", "Firefox"),
@@ -112,14 +158,36 @@ fn session(a: &mut App, ui: &mut Ui) {
             ("edge", "Edge"),
             ("brave", "Brave"),
         ] {
-            if pill(ui, name, false).clicked() {
+            let connecting =
+                matches!(a.login_status(), LoginStatus::Connecting(current) if *current == name);
+            if ui
+                .add_enabled_ui(!connecting, |ui| pill(ui, name, connecting))
+                .inner
+                .clicked()
+            {
                 a.login_browser(id.into());
             }
         }
     });
     manual_oauth(a, ui);
-    if !a.api.account.active() && ui.button("Seguir sin cuenta").clicked() {
-        a.dialog = Dialog::None;
+    if !a.api.account.active() {
+        if !a.settings.browser.is_empty() {
+            if ui
+                .button(if en {
+                    "Forget browser and continue signed out"
+                } else {
+                    "Olvidar navegador y seguir sin cuenta"
+                })
+                .clicked()
+            {
+                a.logout();
+            }
+        } else if ui.button("Seguir sin cuenta").clicked() {
+            if !matches!(a.login_status(), LoginStatus::Idle) {
+                a.logout();
+            }
+            a.dialog = Dialog::None;
+        }
     }
 }
 

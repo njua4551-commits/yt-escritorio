@@ -2,7 +2,8 @@ use super::{widgets, *};
 use crate::data::Channel;
 use egui_extras::{Size, StripBuilder};
 pub fn view(a: &mut App, ui: &mut Ui) {
-    if a.route == Route::Home {
+    let restoring = a.route == Route::Home && a.restoring_home();
+    if a.route == Route::Home && !restoring {
         ScrollArea::horizontal()
             .id_salt("chips")
             .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -92,6 +93,21 @@ pub fn view(a: &mut App, ui: &mut Ui) {
                             });
                         });
                     ui.add_space(14.);
+                }
+                if restoring {
+                    let en = a.settings.lang == "en";
+                    ui.horizontal_wrapped(|ui| {
+                        if matches!(a.login_status(), crate::app::LoginStatus::Connecting(_)) {
+                            ui.spinner();
+                        }
+                        if let Some(label) = a.login_status().label(en) {
+                            ui.label(label);
+                        }
+                        if ui.link(if en { "Account" } else { "Cuenta" }).clicked() {
+                            a.dialog = Dialog::Session;
+                        }
+                    });
+                    return;
                 }
                 if !a.page.note.is_empty() {
                     ui.heading(if a.page.title.is_empty() {
