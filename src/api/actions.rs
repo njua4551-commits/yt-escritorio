@@ -6,7 +6,7 @@ use reqwest::Method;
 use serde_json::{Value as V, json};
 
 impl Api {
-    pub async fn record_watch(&self, paths: &Paths, id: &str) -> Result<()> {
+    pub async fn record_watch(&self, paths: &Paths, id: &str, duration: f64) -> Result<()> {
         use std::{process::Stdio, time::Duration};
         ensure!(valid_id(id) && id.len() == 11, "ID de video no válido");
         let cookies = self.account.youtube_cookie_file()?;
@@ -31,17 +31,8 @@ impl Api {
         }
         // YouTube may save the mark even when subsequent format extraction fails.
         // Confirm against the account instead of trusting the helper's exit code.
-        for attempt in 0..2 {
-            if attempt != 0 {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-            }
-            if self.watch_history().await?.items.iter().any(|c| c.id == id) {
-                return Ok(());
-            }
-        }
-        bail!(
-            "No se pudo confirmar el video en tu historial. Revisá la sesión y si el historial está pausado en YouTube."
-        )
+        self.confirm_watch_position(id, duration, duration, true)
+            .await
     }
 
     async fn rating_document(&self, id: &str) -> Result<V> {

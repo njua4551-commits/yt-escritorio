@@ -219,7 +219,38 @@ fn card(k: &str, v: &V) -> Option<Card> {
         }
         _ => return None,
     }
+    if matches!(c.kind, Kind::Video | Kind::Short) {
+        let image = match k {
+            "lockupViewModel" => &v["contentImage"],
+            "shortsLockupViewModel" => &v["thumbnailViewModel"],
+            _ => &v["thumbnailOverlays"],
+        };
+        c.resume.percent = nodes(image, "thumbnailOverlayResumePlaybackRenderer")
+            .into_iter()
+            .filter_map(|b| number(&b["percentDurationWatched"]))
+            .chain(
+                nodes(image, "thumbnailOverlayProgressBarViewModel")
+                    .into_iter()
+                    .filter_map(|b| number(&b["startPercent"])),
+            )
+            .find(|n| (0. ..=100.).contains(n))
+            .map(|n| n.round() as u8);
+        let action = if k == "lockupViewModel" {
+            &v["rendererContext"]["commandContext"]["onTap"]
+        } else {
+            &v["navigationEndpoint"]
+        };
+        c.resume.seconds = nodes(action, "watchEndpoint")
+            .into_iter()
+            .filter(|e| e["videoId"] == c.id.as_str())
+            .find_map(|e| number(&e["startTimeSeconds"]))
+            .filter(|n| *n > 0. && *n <= u32::MAX as f64)
+            .map(|n| n as u32);
+    }
     Some(c)
+}
+fn number(v: &V) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_str()?.parse().ok())
 }
 pub fn owner(v: &V) -> Channel {
     let o = first(v, "videoOwnerRenderer");
@@ -324,6 +355,30 @@ pub fn watch_info(v: &V) -> WatchInfo {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn account_history_reads_only_the_selected_videos_resume_point() {
+        let id = "jNQXAC9IVRw";
+        let legacy = json!({"videoId":id, "navigationEndpoint":{"watchEndpoint":{"videoId":id,"startTimeSeconds":60}},
+            "thumbnailOverlays":[{"thumbnailOverlayResumePlaybackRenderer":{"percentDurationWatched":50}}]});
+        let c = card("videoRenderer", &legacy).unwrap();
+        assert_eq!(c.resume.seconds, Some(60));
+        assert_eq!(c.resume.fraction("2:00"), 0.5);
+        assert!(c.resume.confirms(60., 120., false));
+        assert!(!c.resume.confirms(20., 120., false));
+        assert!(serde_json::to_value(c).unwrap().get("resume").is_none());
+        let modern = json!({"contentType":"LOCKUP_CONTENT_TYPE_VIDEO","contentId":id,
+            "contentImage":{"thumbnailOverlayProgressBarViewModel":{"startPercent":"50"}},
+            "rendererContext":{"commandContext":{"onTap":{"watchEndpoint":{"videoId":"other-video","startTimeSeconds":30}}}}});
+        let resume = card("lockupViewModel", &modern).unwrap().resume;
+        assert_eq!(resume.seconds, None);
+        assert_eq!(resume.percent, Some(50));
+        assert!(resume.confirms(60., 120., false));
+        assert!(!resume.confirms(120., 120., true));
+        let absent = Card::default().resume;
+        assert!(!absent.confirms(60., 120., false));
+        assert!(absent.confirms(120., 120., true));
+    }
 
     #[test]
     fn rating_belongs_to_the_video_button_and_unknown_is_not_an_unlike() {

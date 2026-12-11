@@ -125,12 +125,12 @@ fn form(
                 ui.checkbox(&mut s.pause_history, "Pausar historial de reproducción");
             });
             ui.add_enabled(!s.pause_history, Checkbox::new(&mut s.sync_history, if en {
-                "Add finished videos to YouTube watch history"
+                "Sync playback progress with YouTube"
             } else {
-                "Agregar los videos terminados al historial de YouTube"
+                "Sincronizar el progreso con YouTube"
             }));
-            small(ui, if en { "Uses your connected browser account. Partial progress stays on this PC." } else {
-                "Usa la cuenta del navegador conectado. El minuto de reproducción se guarda en esta PC."
+            small(ui, if en { "Your connected browser account remembers where you paused or left a video. This PC also keeps a local position." } else {
+                "La cuenta del navegador conectado recuerda dónde pausaste o dejaste un video. Esta PC también guarda el punto de reproducción."
             });
             group(ui, narrow, |ui| {
                 if ui.button("Borrar búsquedas locales").clicked() {

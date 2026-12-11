@@ -243,12 +243,18 @@ impl Player {
     pub fn seek(&self, pos: f64) -> Result<()> {
         self.cmd(&["seek", &pos.max(0.).to_string(), "absolute+exact"])
     }
-    pub fn tick(&mut self) {
+    /// Returns true when positions sampled on either side are not continuous.
+    pub fn tick(&mut self) -> bool {
+        let mut clock_reset = false;
         loop {
             let event = match self.mpv().wait_event(0.) {
                 Some(Ok(Event::FileLoaded)) => 1,
                 Some(Ok(Event::EndFile(0))) => 2,
                 Some(Ok(Event::LogMessage { text, .. })) if text.contains("403") => 3,
+                Some(Ok(Event::Seek | Event::PlaybackRestart)) => {
+                    clock_reset = true;
+                    continue;
+                }
                 Some(Err(e)) => {
                     self.error = Some(match e {
                         mpv::Error::Raw(-13) => "No se pudo abrir el contenido. Comprobá la conexión o que el archivo siga disponible.".into(),
@@ -265,6 +271,7 @@ impl Player {
             };
             match event {
                 1 => {
+                    clock_reset = true;
                     self.ready = true;
                     if let Some(u) = self.pending_audio.take()
                         && let Err(e) = self.cmd(&["audio-add", &u, "select"])
@@ -290,6 +297,7 @@ impl Player {
             self.duration = self.mpv().get_property("duration").unwrap_or(self.duration);
             self.paused = self.mpv().get_property("pause").unwrap_or(self.paused);
         }
+        clock_reset
     }
 }
 

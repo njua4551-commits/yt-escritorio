@@ -1,6 +1,8 @@
 mod actions;
 mod comments;
+mod history;
 mod library;
+pub use history::PlaybackHistory;
 pub use library::LibraryFeed;
 pub mod renderers;
 use crate::{account::Account, data::*};
@@ -77,12 +79,12 @@ impl Api {
             lang: lang.into(),
         })
     }
-    async fn document(&self, path: &str, query: &[(&str, &str)]) -> Result<V> {
+    async fn document_html(&self, path: &str, query: &[(&str, &str)]) -> Result<String> {
         ensure!(
             path.starts_with('/') && !path.starts_with("//"),
             "Ruta no válida"
         );
-        let body = self
+        Ok(self
             .http
             .get(format!("{BASE}{path}"))
             .query(&[("hl", self.lang.as_str()), ("gl", "AR")])
@@ -92,12 +94,11 @@ impl Api {
             .await?
             .error_for_status()?
             .text()
-            .await?;
-        let v = embedded(&body, "var ytInitialData =")
-            .or_else(|| embedded(&body, "window[\"ytInitialData\"] ="))
-            .context(
-                "YouTube no entregó los datos de esta página. Comprobá la conexión o la sesión.",
-            )?;
+            .await?)
+    }
+    async fn document(&self, path: &str, query: &[(&str, &str)]) -> Result<V> {
+        let body = self.document_html(path, query).await?;
+        let v = initial_data(&body)?;
         verify(&v)?;
         if path == "/" && self.account.web() {
             check_home_session(&v, &body)?;
@@ -411,6 +412,11 @@ fn embedded(html: &str, marker: &str) -> Option<V> {
         .into_iter::<V>()
         .next()?
         .ok()
+}
+fn initial_data(html: &str) -> Result<V> {
+    embedded(html, "var ytInitialData =")
+        .or_else(|| embedded(html, "window[\"ytInitialData\"] ="))
+        .context("YouTube no entregó los datos de esta página. Comprobá la conexión o la sesión.")
 }
 fn check_home_session(page: &V, html: &str) -> Result<()> {
     check_browser_session(page)?;

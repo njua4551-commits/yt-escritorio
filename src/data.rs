@@ -58,8 +58,42 @@ pub struct Card {
     pub date: String,
     pub live: bool,
     pub members_only: bool,
+    /// From this account's current web response, never from the local history.
+    #[serde(skip)]
+    pub resume: YouTubeResume,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub local_source: String,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct YouTubeResume {
+    pub seconds: Option<u32>,
+    pub percent: Option<u8>,
+}
+impl YouTubeResume {
+    pub fn fraction(self, duration: &str) -> f32 {
+        if let Some(percent) = self.percent {
+            return f32::from(percent) / 100.;
+        }
+        self.seconds
+            .zip(timecode(duration))
+            .filter(|(_, total)| *total > 0.)
+            .map_or(0., |(s, total)| (f64::from(s) / total).clamp(0., 1.) as f32)
+    }
+
+    pub fn confirms(self, seconds: f64, duration: f64, ended: bool) -> bool {
+        // Completed videos may show a full bar or no resume action at all.
+        // Presence alone never confirms a partial checkpoint.
+        if ended
+            && (self.percent == Some(100) || (self.seconds.is_none() && self.percent.is_none()))
+        {
+            return true;
+        }
+        if let Some(start) = self.seconds {
+            return (f64::from(start) - seconds).abs() <= 3.;
+        }
+        self.percent
+            .is_some_and(|p| (f64::from(p) - 100. * seconds / duration).abs() <= 1.1)
+    }
 }
 impl Card {
     pub fn local(source: String, title: String) -> Self {

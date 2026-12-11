@@ -47,7 +47,7 @@ pub struct Watching {
     pub retried: bool,
     pub started: bool,
     pub finished: bool,
-    played: bool,
+    progress: history::PlaybackProgress,
     pub loading_since: Option<Instant>,
     pub quality: u32,
     pub caption: String,
@@ -87,7 +87,7 @@ impl Watching {
             retried: false,
             started: false,
             finished: false,
-            played: false,
+            progress: Default::default(),
             loading_since: None,
             comments: Default::default(),
             sort: String::new(),
@@ -627,5 +627,6 @@ impl eframe::App for App {
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.stop_video();
+        self.finish_history_sync();
     }
 }

@@ -1,3 +1,4 @@
+use super::history::Checkpoint;
 use super::*;
 use crate::extract::sponsors;
 use eframe::egui::ViewportCommand as V;
@@ -127,6 +128,8 @@ impl App {
         if let Some((_, task)) = self.prefetch.take() {
             task.abort();
         }
+        self.sync_position(Checkpoint::PausedOrLeaving);
+        self.end_history_playback();
         self.save_position();
         self.serial += 1;
         if let Some(mut p) = self.player.take() {
@@ -185,7 +188,6 @@ impl App {
                 Ok(()) => {
                     w.started = true;
                     w.finished = false;
-                    w.played = false;
                     w.loading_since = Some(Instant::now());
                     w.hover = Instant::now();
                 }
@@ -197,10 +199,14 @@ impl App {
             }
         }
         let Some(p) = &mut self.player else { return };
-        p.tick();
+        let was_paused = p.paused;
+        if p.tick() {
+            w.progress.reset_clock();
+        }
         if p.forbidden && w.file.is_none() && !w.retried {
             w.retried = true;
             w.start = p.pos;
+            self.sync_position(Checkpoint::PausedOrLeaving);
             self.player = None;
             self.resolve(true);
             return;
@@ -208,12 +214,12 @@ impl App {
         if let Some(e) = p.error.take() {
             w.error = e;
             w.loading_since = None;
+            self.sync_position(Checkpoint::PausedOrLeaving);
             self.player = None;
             return;
         }
         if p.ready {
             w.loading_since = None;
-            w.played |= !p.paused && p.pos > w.start;
             if self.settings.sponsor
                 && let Some(ix) = w
                     .segments
@@ -225,19 +231,27 @@ impl App {
                     w.error = e.to_string();
                 }
             }
-            if w.last_save.elapsed() >= Duration::from_secs(5) {
+            let local_due =
+                (p.paused && !was_paused) || w.last_save.elapsed() >= Duration::from_secs(5);
+            if local_due {
                 w.last_save = Instant::now();
+            }
+            let checkpoint = if p.paused {
+                Checkpoint::PausedOrLeaving
+            } else {
+                Checkpoint::Playing
+            };
+            self.sync_position(checkpoint);
+            if local_due {
                 self.save_position();
             }
         } else if p.ended {
             w.finished = true;
             w.loading_since = None;
-            let finished_id = w.finished_online_id().map(str::to_owned);
+            self.sync_position(Checkpoint::Ended);
+            self.end_history_playback();
             self.save_position();
             self.player = None;
-            if let Some(id) = finished_id {
-                self.sync_finished_video(id);
-            }
             if self.route == Route::Shorts {
                 self.short_step(1);
             } else if !self.playing_list.is_empty() {
@@ -291,6 +305,8 @@ impl App {
         if self.pip {
             self.toggle_pip();
         }
+        self.sync_position(Checkpoint::PausedOrLeaving);
+        self.save_position();
         if let Some(w) = &mut self.watch {
             if let Some(p) = &mut self.player {
                 if p.ready {

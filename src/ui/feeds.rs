@@ -442,7 +442,11 @@ fn rows(a: &mut App, ui: &mut Ui) {
                         &mut a.images,
                         c,
                         w,
-                        progress(&a.history, &c.id),
+                        if a.route == Route::History && a.remote_history {
+                            c.resume.fraction(&c.duration)
+                        } else {
+                            progress(&a.history, &c.id)
+                        },
                         &a.settings.lang,
                     ) {
                         open = Some(index);
