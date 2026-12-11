@@ -58,6 +58,26 @@ fn library_survives_restart_and_restore() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn preferred_audio_survives_restart_and_upgrading_old_settings() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("biblioteca.sqlite3");
+    let db = Db::open(&file)?;
+    db.0.execute(
+        "INSERT INTO settings VALUES ('preferences', ?1)",
+        [r#"{"lang":"en","quality":480}"#],
+    )?;
+    let mut prefs = db.settings()?;
+    assert_eq!(prefs.audio_language, "es");
+    assert_eq!(prefs.quality, 480);
+    for tag in ["fr", "", "es"] {
+        prefs.audio_language = tag.into();
+        db.save_settings(&prefs)?;
+        assert_eq!(Db::open(&file)?.settings()?.audio_language, tag);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "usa YouTube público, sin cuenta"]
 async fn public_youtube() -> Result<()> {
@@ -133,17 +153,17 @@ fn download_and_decode() -> Result<()> {
     for music in [true, false] {
         crate::player::check_stream(&m, music)?;
     }
-    let (video, audio) = m.pick(480, |_| Some(true))?;
+    let (video, audio) = m.pick(480, "es", |_| Some(true))?;
     ensure!(video.audio || audio.is_some(), "Falta el audio");
     if m.formats.iter().any(|f| f.mime == "video/avc") {
-        let (legacy, _) = m.pick(480, |mime| (mime == "video/avc").then_some(false))?;
+        let (legacy, _) = m.pick(480, "es", |mime| (mime == "video/avc").then_some(false))?;
         ensure!(
             legacy.mime == "video/avc",
             "Se eligió un códec no instalado"
         );
     }
-    ensure!(m.pick(480, |_| None).is_err());
-    let sound = m.audio_track()?;
+    ensure!(m.pick(480, "es", |_| None).is_err());
+    let sound = m.audio_track("es")?;
     ensure!(
         sound.audio && (!m.formats.iter().any(|f| f.audio && !f.video) || !sound.video),
         "Modo música eligió video aunque existía una pista de audio"

@@ -1,3 +1,4 @@
+mod audio;
 mod dialogs;
 mod feeds;
 mod library;

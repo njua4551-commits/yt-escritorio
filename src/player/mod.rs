@@ -21,7 +21,6 @@ pub struct Player {
     pub ended: bool,
     pub error: Option<String>,
     pub forbidden: bool,
-    pending_audio: Option<String>,
     pending_sub: Option<String>,
 }
 pub type VideoTexture = (egui::TextureId, eframe::glow::Texture);
@@ -102,7 +101,6 @@ impl Player {
             ended: false,
             error: None,
             forbidden: false,
-            pending_audio: None,
             pending_sub: None,
         }
     }
@@ -148,11 +146,18 @@ impl Player {
             host.place([0; 4]);
         }
     }
-    pub fn stream(&mut self, m: &Media, quality: u32, start: f64, s: &Settings) -> Result<()> {
+    pub fn stream(
+        &mut self,
+        m: &Media,
+        quality: u32,
+        start: f64,
+        s: &Settings,
+        caption: &str,
+    ) -> Result<()> {
         let (v, a) = if s.music {
-            (m.audio_track()?, None)
+            (m.audio_track(&s.audio_language)?, None)
         } else {
-            m.pick(quality, |_| Some(true))?
+            m.pick(quality, &s.audio_language, |_| Some(true))?
         };
         let headers = v
             .headers
@@ -174,22 +179,20 @@ impl Player {
         }
         self.mpv()
             .set_property("cache-secs", if m.card.live { 2. } else { 15. })?;
-        self.pending_audio = a.map(|a| a.url.clone());
-        self.pending_sub = if s.captions && !s.music {
-            m.subs.get(&s.caption_lang).cloned()
+        self.pending_sub = if !caption.is_empty() && !s.music {
+            m.subs.get(caption).cloned()
         } else {
             None
         };
         self.duration = m.duration;
-        self.load(&v.url, start, s)
+        self.load(&v.url, a.map(|f| f.url.as_str()), start, s)
     }
     pub fn offline(&mut self, path: &str, start: f64, s: &Settings) -> Result<()> {
-        self.pending_audio = None;
         self.pending_sub = None;
         self.duration = 0.;
-        self.load(path, start, s)
+        self.load(path, None, start, s)
     }
-    fn load(&mut self, url: &str, start: f64, s: &Settings) -> Result<()> {
+    fn load(&mut self, url: &str, audio: Option<&str>, start: f64, s: &Settings) -> Result<()> {
         self.error = None;
         self.ready = false;
         self.ended = false;
@@ -197,13 +200,13 @@ impl Player {
         self.pos = start;
         self.speed(s.speed)?;
         self.style(s)?;
-        self.cmd(&[
-            "loadfile",
-            url,
-            "replace",
-            "-1",
-            &format!("start={:.3}", start.max(0.)),
-        ])
+        let mut options = format!("start={:.3}", start.max(0.));
+        if let Some(audio) = audio {
+            // File-local, so the chosen audio starts with the video and cannot carry
+            // over to the next one. mpv's %byte-count% quoting keeps the URL intact.
+            options.push_str(&format!(",audio-files-append=%{}%{audio}", audio.len()));
+        }
+        self.cmd(&["loadfile", url, "replace", "-1", &options])
     }
     pub fn caption(&self, url: Option<&str>) -> Result<()> {
         if let Some(u) = url {
@@ -273,11 +276,6 @@ impl Player {
                 1 => {
                     clock_reset = true;
                     self.ready = true;
-                    if let Some(u) = self.pending_audio.take()
-                        && let Err(e) = self.cmd(&["audio-add", &u, "select"])
-                    {
-                        self.error = Some(e.to_string());
-                    }
                     if let Some(u) = self.pending_sub.take()
                         && let Err(e) = self.caption(Some(&u))
                     {
@@ -320,6 +318,7 @@ pub(crate) fn check_stream(media: &Media, music: bool) -> Result<()> {
             music,
             ..Default::default()
         },
+        "",
     )?;
     let until = Instant::now() + Duration::from_secs(25);
     while Instant::now() < until {

@@ -24,6 +24,9 @@ pub fn view(a: &mut App, ui: &mut Ui) {
     let has_session = a.api.account.active() || a.restoring_home();
     let action = form(ui, &mut a.settings, has_session, a.working, &a.updates).inner;
     if before != a.settings {
+        if before.audio_language != a.settings.audio_language {
+            a.audio_language_changed(&before.audio_language);
+        }
         if a.settings.pause_history || !a.settings.sync_history {
             a.stop_history_sync();
         }
@@ -197,6 +200,7 @@ fn playback(ui: &mut Ui, s: &mut Settings, narrow: bool) {
                 }
             });
     });
+    audio::settings(ui, s);
     ui.checkbox(
         &mut s.autoplay,
         "Reproducir el siguiente video automáticamente",

@@ -179,7 +179,7 @@ impl App {
                                 .find(|n| *n as f32 >= h)
                                 .unwrap_or(2160)
                         };
-                        p.stream(m, quality, w.start, &self.settings)?;
+                        p.stream(m, quality, w.start, &self.settings, &w.caption)?;
                     }
                 }
                 Ok(())
@@ -292,11 +292,27 @@ impl App {
         }
     }
     pub fn quality(&mut self, q: u32) {
-        if let (Some(w), Some(p)) = (&mut self.watch, &self.player) {
+        if let Some(w) = &mut self.watch {
             w.quality = q;
-            w.start = p.pos;
-            w.resume_volume = p.volume;
-            w.resume_paused = p.paused;
+            self.reload_stream();
+        }
+    }
+    pub fn audio_language_changed(&mut self, previous: &str) {
+        if let Some(media) = self.watch.as_ref().and_then(|w| w.media.as_ref()) {
+            let track = |lang: &str| media.audio_track(lang).ok().map(|f| &f.url);
+            if track(previous) != track(&self.settings.audio_language) {
+                self.reload_stream();
+            }
+        }
+    }
+    fn reload_stream(&mut self) {
+        if let (Some(w), Some(p)) = (&mut self.watch, &self.player) {
+            if p.ready {
+                w.start = p.pos;
+                w.resume_volume = p.volume;
+                w.resume_paused = p.paused;
+            }
+            w.progress.reset_clock();
             w.started = false;
         }
     }

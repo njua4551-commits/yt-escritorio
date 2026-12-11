@@ -1,3 +1,4 @@
+mod audio;
 use crate::{data::*, resources::ytdlp};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value as V;
@@ -28,6 +29,8 @@ pub struct Format {
     pub height: u32,
     pub audio: bool,
     pub video: bool,
+    pub language: String,
+    language_preference: i64,
     pub mime: &'static str,
     pub hls: bool,
     pub headers: BTreeMap<String, String>,
@@ -44,6 +47,7 @@ pub struct Board {
 pub struct Media {
     pub card: Card,
     pub formats: Vec<Format>,
+    original_language: String,
     pub subs: BTreeMap<String, String>,
     pub chapters: Vec<(f64, String)>,
     pub duration: f64,
@@ -53,24 +57,14 @@ pub struct Media {
     pub size: u64,
 }
 impl Media {
-    pub fn audio_track(&self) -> Result<&Format> {
-        self.formats
-            .iter()
-            .filter(|f| f.audio && !f.video)
-            .max_by_key(|f| f.score)
-            .or_else(|| {
-                self.formats
-                    .iter()
-                    .filter(|f| f.audio)
-                    .min_by_key(|f| f.height)
-            })
-            .context("El contenido no ofrece una pista de audio")
-    }
     pub fn pick(
         &self,
         quality: u32,
+        preferred_audio: &str,
         decoder: impl Fn(&str) -> Option<bool>,
     ) -> Result<(&Format, Option<&Format>)> {
+        let audio = self.audio_track(preferred_audio).ok();
+        let carries_audio = |f: &Format| f.audio && audio.is_some_and(|a| a.language == f.language);
         let v = self
             .formats
             .iter()
@@ -85,22 +79,15 @@ impl Media {
                     if fits { height } else { -height },
                     *hardware,
                     f.mime == "video/avc",
-                    f.audio,
+                    carries_audio(f),
+                    !f.audio,
                     !f.hls,
                     f.score,
                 )
             })
             .map(|(f, _)| f)
             .context("No hay una pista de video compatible con los decodificadores del equipo")?;
-        let a = (!v.audio)
-            .then(|| {
-                self.formats
-                    .iter()
-                    .filter(|f| !f.video && f.audio)
-                    .max_by_key(|f| f.score)
-            })
-            .flatten();
-        Ok((v, a))
+        Ok((v, audio.filter(|_| !carries_audio(v))))
     }
     pub fn heights(&self) -> Vec<u32> {
         let mut r: Vec<_> = self
@@ -275,6 +262,8 @@ fn parse(v: &V) -> Result<Media> {
             video,
             mime,
             audio,
+            language: audio::language_code(f["language"].as_str()),
+            language_preference: f["language_preference"].as_i64().unwrap_or(-1),
             hls: protocol.starts_with("m3u8"),
             score: i as i64,
             headers: f["http_headers"]
@@ -308,9 +297,15 @@ fn parse(v: &V) -> Result<Media> {
         .flatten()
         .filter_map(|c| Some((c["start_time"].as_f64()?, string(c, "title"))))
         .collect();
+    let original_language = formats
+        .iter()
+        .find(|f| f.audio && f.language_preference == audio::ORIGINAL && !f.language.is_empty())
+        .map(|f| f.language.clone())
+        .unwrap_or_else(|| audio::language_code(v["language"].as_str()));
     Ok(Media {
         card,
         formats,
+        original_language,
         subs,
         chapters,
         duration,

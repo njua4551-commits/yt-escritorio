@@ -270,10 +270,17 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
                     }
                     ui.menu_button(RichText::new(ic::GEAR).size(20.), |ui| {
                         ui.visuals_mut().override_text_color = None;
+                        if let Some(w) = &mut a.watch {
+                            w.hover = Instant::now();
+                        }
                         player_menu(a, ui);
                     })
                     .response
-                    .on_hover_text("Calidad y velocidad");
+                    .on_hover_text(if a.settings.lang == "en" {
+                        "Playback settings"
+                    } else {
+                        "Ajustes de reproducción"
+                    });
                     if size.x > 450.
                         && !a.settings.music
                         && a.watch
@@ -388,6 +395,7 @@ fn player_menu(a: &mut App, ui: &mut Ui) {
         a.music_mode();
         ui.close();
     }
+    audio::player_menu(a, ui);
     if !a.settings.music {
         ui.menu_button("Calidad", |ui| {
             let Some(w) = &a.watch else { return };
