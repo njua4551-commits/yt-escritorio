@@ -11,7 +11,7 @@ use crate::{
     downloads::{Download, Queue},
     extract::{Extractor, Media},
     images::Images,
-    player::Player,
+    player::{Bandwidth, Player},
     ui,
 };
 use anyhow::Result;
@@ -135,6 +135,7 @@ pub struct App {
     resolution: Option<tokio::task::AbortHandle>,
     prefetch: Option<(String, tokio::task::AbortHandle)>,
     pub player: Option<Player>,
+    bandwidth: Bandwidth,
     video_texture: Option<crate::player::VideoTexture>,
     pub ctx: egui::Context,
     tx: mpsc::Sender<Delivery>,
@@ -219,6 +220,7 @@ impl App {
             resolution: None,
             prefetch: None,
             player: None,
+            bandwidth: Bandwidth::default(),
             video_texture: None,
             ctx,
             tx,

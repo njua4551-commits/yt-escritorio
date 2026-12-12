@@ -1,6 +1,7 @@
 use super::history::Checkpoint;
 use super::*;
 use crate::extract::sponsors;
+use crate::player::VideoQuality;
 use eframe::egui::ViewportCommand as V;
 use rusqlite::params;
 impl App {
@@ -153,6 +154,7 @@ impl App {
     }
     pub(super) fn tick_video(&mut self, frame: &mut eframe::Frame) {
         let Some(w) = &mut self.watch else { return };
+        let screen_height = (self.ctx.screen_rect().height() * self.ctx.pixels_per_point()) as u32;
         crate::diag::stage(crate::diag::Stage::Player);
         if !w.started && w.error.is_empty() && (w.media.is_some() || w.file.is_some()) {
             let result = (|| -> Result<()> {
@@ -169,15 +171,13 @@ impl App {
                     if let Some(f) = &w.file {
                         p.offline(f, w.start, &self.settings)?;
                     } else if let Some(m) = &w.media {
-                        let quality = if w.quality != 0 {
-                            w.quality
+                        let quality = if w.quality == 0 {
+                            VideoQuality::Auto {
+                                screen_height,
+                                confirmed_kbps: self.bandwidth.confirmed_kbps(Instant::now()),
+                            }
                         } else {
-                            let h = self.ctx.input(|i| i.screen_rect().height())
-                                * self.ctx.pixels_per_point();
-                            [360, 480, 720, 1080, 1440, 2160]
-                                .into_iter()
-                                .find(|n| *n as f32 >= h)
-                                .unwrap_or(2160)
+                            VideoQuality::Fixed(w.quality)
                         };
                         p.stream(m, quality, w.start, &self.settings, &w.caption)?;
                     }
@@ -210,6 +210,28 @@ impl App {
             self.player = None;
             self.resolve(true);
             return;
+        }
+        if p.error.is_none()
+            && w.quality == 0
+            && let Some(m) = &w.media
+        {
+            match p.adapt(
+                m,
+                screen_height,
+                &self.settings,
+                &w.caption,
+                &mut self.bandwidth,
+            ) {
+                Ok(true) => {
+                    w.start = p.pos;
+                    w.resume_volume = p.volume;
+                    w.resume_paused = p.paused;
+                    w.progress.reset_clock();
+                    w.loading_since = Some(Instant::now());
+                }
+                Err(e) => p.error = Some(format!("{e:#}")),
+                Ok(false) => {}
+            }
         }
         if let Some(e) = p.error.take() {
             w.error = e;

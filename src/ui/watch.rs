@@ -63,8 +63,14 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
         0.
     };
     let err = w.error.clone();
-    let ready = a.player.as_ref().is_some_and(|p| p.ready);
-    if !err.is_empty() || !ready {
+    // Keep the last frame and controls in place during a quick automatic switch.
+    let show_player = a.player.as_ref().is_some_and(|p| {
+        p.ready
+            || (p.switching_quality()
+                && w.loading_since
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(1)))
+    });
+    if !err.is_empty() || !show_player {
         if let Some(p) = &mut a.player {
             p.hide();
         }
@@ -397,22 +403,35 @@ fn player_menu(a: &mut App, ui: &mut Ui) {
     }
     audio::player_menu(a, ui);
     if !a.settings.music {
-        ui.menu_button("Calidad", |ui| {
+        let en = a.settings.lang == "en";
+        ui.menu_button(if en { "Quality" } else { "Calidad" }, |ui| {
             let Some(w) = &a.watch else { return };
             let q = w.quality;
             let hs = w.media.as_ref().map(|m| m.heights()).unwrap_or_default();
             if hs.is_empty() {
-                ui.label("Calidad del archivo original");
+                ui.label(if en {
+                    "Original file quality"
+                } else {
+                    "Calidad del archivo original"
+                });
             } else {
+                let auto = if en { "Auto" } else { "Automática" };
+                let playing = a.player.as_ref().filter(|p| p.ready && p.active_height > 0);
                 for h in std::iter::once(0).chain(hs) {
                     let label = if h == 0 {
-                        "Automática".into()
+                        match playing {
+                            Some(p) if q == 0 => format!("{auto} ({}p)", p.active_height),
+                            _ => auto.into(),
+                        }
                     } else {
                         format!("{h}p")
                     };
                     if ui.selectable_label(q == h, label).clicked() {
-                        a.quality(h);
+                        if q != h {
+                            a.quality(h);
+                        }
                         ui.close();
+                        break;
                     }
                 }
             }

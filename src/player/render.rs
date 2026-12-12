@@ -257,13 +257,16 @@ impl Surface {
                 result?;
             }
         }
+        self.paint_frame(ui, r);
+        Ok(())
+    }
+    pub(super) fn paint_frame(&self, ui: &egui::Ui, r: egui::Rect) {
         ui.painter().image(
             self.id,
             r,
             egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
             egui::Color32::WHITE,
         );
-        Ok(())
     }
 }
 impl Drop for Surface {

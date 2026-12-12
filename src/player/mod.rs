@@ -1,10 +1,21 @@
+mod quality;
 mod render;
 mod window;
 use crate::{data::Settings, extract::Media};
 use anyhow::{Context, Result, ensure};
 use eframe::egui;
 use mpv::{Mpv, events::Event};
-use std::ffi::CString;
+pub use quality::Bandwidth;
+use quality::{AdaptiveQuality, BufferSample};
+use std::{ffi::CString, time::Instant};
+
+pub enum VideoQuality {
+    Auto {
+        screen_height: u32,
+        confirmed_kbps: Option<f64>,
+    },
+    Fixed(u32),
+}
 
 enum Backend {
     Audio(Mpv),
@@ -21,7 +32,9 @@ pub struct Player {
     pub ended: bool,
     pub error: Option<String>,
     pub forbidden: bool,
-    pending_sub: Option<String>,
+    pub active_height: u32,
+    adaptive: Option<AdaptiveQuality>,
+    switching: bool,
 }
 pub type VideoTexture = (egui::TextureId, eframe::glow::Texture);
 impl Player {
@@ -101,7 +114,9 @@ impl Player {
             ended: false,
             error: None,
             forbidden: false,
-            pending_sub: None,
+            active_height: 0,
+            adaptive: None,
+            switching: false,
         }
     }
     fn mpv(&self) -> &Mpv {
@@ -124,9 +139,16 @@ impl Player {
         ensure!(code >= 0, "libmpv no aceptó el comando ({code})");
         Ok(())
     }
+    pub fn switching_quality(&self) -> bool {
+        self.switching
+    }
     pub fn draw(&mut self, ui: &egui::Ui, r: egui::Rect) -> Result<()> {
         match &mut self.backend {
             Backend::Audio(_) => Ok(()),
+            Backend::Render(s) if self.switching => {
+                s.paint_frame(ui, r);
+                Ok(())
+            }
             Backend::Render(s) => s.draw(ui, r),
             Backend::Window { host, .. } => {
                 let p = ui.ctx().pixels_per_point();
@@ -149,7 +171,40 @@ impl Player {
     pub fn stream(
         &mut self,
         m: &Media,
-        quality: u32,
+        quality: VideoQuality,
+        start: f64,
+        s: &Settings,
+        caption: &str,
+    ) -> Result<()> {
+        self.adaptive = None;
+        let height = match quality {
+            VideoQuality::Auto {
+                screen_height,
+                confirmed_kbps,
+            } => {
+                self.adaptive =
+                    (!s.music).then(|| AdaptiveQuality::new(m, &s.audio_language, Instant::now()));
+                self.adaptive.as_ref().map_or(0, |q| {
+                    q.initial_height(screen_height, s.speed.clamp(0.25, 2.), confirmed_kbps)
+                })
+            }
+            VideoQuality::Fixed(height) => height,
+        };
+        // Read VOD in bursts so a full cache doesn't permanently hide spare bandwidth.
+        // Older libmpv versions without hysteresis still supply buffer and speed samples.
+        let refill = if self.adaptive.is_some() && !m.card.live {
+            8.0
+        } else {
+            0.0
+        };
+        let _ = self.mpv().set_property("demuxer-hysteresis-secs", refill);
+        self.load_stream(m, height, start, s, caption)
+    }
+
+    fn load_stream(
+        &mut self,
+        m: &Media,
+        height: u32,
         start: f64,
         s: &Settings,
         caption: &str,
@@ -157,7 +212,7 @@ impl Player {
         let (v, a) = if s.music {
             (m.audio_track(&s.audio_language)?, None)
         } else {
-            m.pick(quality, &s.audio_language, |_| Some(true))?
+            m.pick(height, &s.audio_language, |_| Some(true))?
         };
         let headers = v
             .headers
@@ -179,22 +234,94 @@ impl Player {
         }
         self.mpv()
             .set_property("cache-secs", if m.card.live { 2. } else { 15. })?;
-        self.pending_sub = if !caption.is_empty() && !s.music {
-            m.subs.get(caption).cloned()
-        } else {
-            None
-        };
+        let sub = (!s.music && !caption.is_empty())
+            .then(|| m.subs.get(caption))
+            .flatten();
         self.duration = m.duration;
-        self.load(&v.url, a.map(|f| f.url.as_str()), start, s)
+        self.active_height = v.height;
+        self.load(
+            &v.url,
+            a.map(|f| f.url.as_str()),
+            sub.map(String::as_str),
+            start,
+            s,
+        )
+    }
+    pub fn adapt(
+        &mut self,
+        m: &Media,
+        cap: u32,
+        s: &Settings,
+        caption: &str,
+        bandwidth: &mut Bandwidth,
+    ) -> Result<bool> {
+        let now = Instant::now();
+        if !self.ready || !self.adaptive.as_ref().is_some_and(|q| q.due(now)) {
+            return Ok(false);
+        }
+        let buffered: Option<f64> = self.mpv().get_property("demuxer-cache-duration").ok();
+        let at_end = !m.card.live
+            && self.duration > 0.
+            && self.duration - self.pos <= (buffered.unwrap_or(0.) + 1.).max(4.);
+        if self.paused || at_end || self.mpv().get_property("seeking").unwrap_or(false) {
+            if let Some(q) = &mut self.adaptive {
+                q.reset_buffer(now);
+            }
+            return Ok(false);
+        }
+        let sample = BufferSample {
+            buffered,
+            kbps: self
+                .mpv()
+                .get_property::<i64>("cache-speed")
+                .ok()
+                .map(|b| b as f64 * 0.008),
+            buffering: self.mpv().get_property("paused-for-cache").unwrap_or(false),
+            idle: self
+                .mpv()
+                .get_property("demuxer-cache-idle")
+                .unwrap_or(false),
+        };
+        let Some(height) = self.adaptive.as_mut().and_then(|q| {
+            q.target(
+                now,
+                self.active_height,
+                cap,
+                s.speed.clamp(0.25, 2.),
+                sample,
+                bandwidth,
+            )
+        }) else {
+            return Ok(false);
+        };
+        let seekable: bool = self.mpv().get_property("seekable").unwrap_or(true);
+        if !seekable && !m.card.live && self.pos > 0. {
+            return Ok(false);
+        }
+        // Non-seekable live streams reopen at the live edge. Other streams resume
+        // at their current position on the same mpv handle (volume and pause persist).
+        let start = if seekable { self.pos } else { 0. };
+        self.load_stream(m, height, start, s, caption)?;
+        self.switching = true;
+        Ok(true)
     }
     pub fn offline(&mut self, path: &str, start: f64, s: &Settings) -> Result<()> {
-        self.pending_sub = None;
+        self.adaptive = None;
+        self.active_height = 0;
         self.duration = 0.;
-        self.load(path, None, start, s)
+        self.load(path, None, None, start, s)
     }
-    fn load(&mut self, url: &str, audio: Option<&str>, start: f64, s: &Settings) -> Result<()> {
+    fn load(
+        &mut self,
+        url: &str,
+        audio: Option<&str>,
+        sub: Option<&str>,
+        start: f64,
+        s: &Settings,
+    ) -> Result<()> {
         self.error = None;
         self.ready = false;
+        self.switching = false;
         self.ended = false;
         self.forbidden = false;
         self.pos = start;
@@ -205,6 +332,10 @@ impl Player {
             // File-local, so the chosen audio starts with the video and cannot carry
             // over to the next one. mpv's %byte-count% quoting keeps the URL intact.
             options.push_str(&format!(",audio-files-append=%{}%{audio}", audio.len()));
+        }
+        if let Some(sub) = sub {
+            // mpv treats a missing external subtitle as optional, even on a quality switch.
+            options.push_str(&format!(",sid=auto,sub-files-append=%{}%{sub}", sub.len()));
         }
         self.cmd(&["loadfile", url, "replace", "-1", &options])
     }
@@ -254,7 +385,14 @@ impl Player {
                 Some(Ok(Event::FileLoaded)) => 1,
                 Some(Ok(Event::EndFile(0))) => 2,
                 Some(Ok(Event::LogMessage { text, .. })) if text.contains("403") => 3,
-                Some(Ok(Event::Seek | Event::PlaybackRestart)) => {
+                Some(Ok(Event::Seek)) => {
+                    if let Some(q) = &mut self.adaptive {
+                        q.reset_buffer(Instant::now());
+                    }
+                    clock_reset = true;
+                    continue;
+                }
+                Some(Ok(Event::PlaybackRestart)) => {
                     clock_reset = true;
                     continue;
                 }
@@ -274,15 +412,15 @@ impl Player {
             };
             match event {
                 1 => {
-                    clock_reset = true;
-                    self.ready = true;
-                    if let Some(u) = self.pending_sub.take()
-                        && let Err(e) = self.caption(Some(&u))
-                    {
-                        self.error = Some(e.to_string());
+                    if let Some(q) = &mut self.adaptive {
+                        q.reset_buffer(Instant::now());
                     }
+                    clock_reset = true;
+                    self.switching = false;
+                    self.ready = true;
                 }
                 2 => {
+                    self.switching = false;
                     self.ended = true;
                     self.ready = false;
                 }
@@ -312,7 +450,7 @@ pub(crate) fn check_stream(media: &Media, music: bool) -> Result<()> {
     let mut player = Player::from_backend(Backend::Audio(m));
     player.stream(
         media,
-        480,
+        VideoQuality::Fixed(480),
         0.,
         &Settings {
             music,

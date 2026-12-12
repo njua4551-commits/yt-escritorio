@@ -27,6 +27,7 @@ pub enum ExtractError {
 pub struct Format {
     pub url: String,
     pub height: u32,
+    pub bitrate_kbps: Option<f64>,
     pub audio: bool,
     pub video: bool,
     pub language: String,
@@ -259,6 +260,13 @@ fn parse(v: &V) -> Result<Media> {
         formats.push(Format {
             url: url.into(),
             height: f["height"].as_u64().unwrap_or(0) as u32,
+            // yt-dlp reports tbr in kilobits/s, including audio for muxed formats.
+            bitrate_kbps: f["tbr"].as_f64().filter(|rate| *rate > 0.).or_else(|| {
+                let bytes = f["filesize"]
+                    .as_u64()
+                    .or_else(|| f["filesize_approx"].as_u64())?;
+                (bytes > 0 && duration > 0.).then(|| bytes as f64 * 0.008 / duration)
+            }),
             video,
             mime,
             audio,
