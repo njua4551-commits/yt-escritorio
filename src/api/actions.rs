@@ -101,14 +101,19 @@ impl Api {
             }
             self.signed(path, body).await?;
         }
-        if self.rating(id).await? != rating {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            ensure!(
-                self.rating(id).await? == rating,
-                "YouTube no confirmó el cambio de valoración."
-            );
+        // The watch page can briefly return the previous vote. Only retry
+        // reads: sending the action a second time could undo it.
+        for delay in [0, 1, 3] {
+            if delay != 0 {
+                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+            }
+            if self.rating(id).await? == rating {
+                return Ok(());
+            }
         }
-        Ok(())
+        bail!(
+            "YouTube todavía no confirmó el voto. Volvé a cargar la información para comprobarlo."
+        )
     }
     async fn signed(&self, path: &str, b: V) -> Result<V> {
         ensure!(

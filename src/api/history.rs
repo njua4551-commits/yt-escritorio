@@ -55,9 +55,9 @@ impl Api {
         duration: f64,
         ended: bool,
     ) -> Result<()> {
-        for attempt in 0..2 {
-            if attempt != 0 {
-                tokio::time::sleep(Duration::from_secs(3)).await;
+        for delay in [0, 3, 5] {
+            if delay != 0 {
+                tokio::time::sleep(Duration::from_secs(delay)).await;
             }
             if self
                 .watch_history()
@@ -69,9 +69,7 @@ impl Api {
                 return Ok(());
             }
         }
-        bail!(
-            "YouTube no confirmó el punto de reproducción. Se conserva en esta PC; revisá si el historial está pausado en YouTube."
-        )
+        bail!("YouTube aún no muestra el último punto de reproducción. Puede tardar en aparecer.")
     }
 }
 

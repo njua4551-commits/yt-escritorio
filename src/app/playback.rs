@@ -154,7 +154,14 @@ impl App {
     }
     pub(super) fn tick_video(&mut self, frame: &mut eframe::Frame) {
         let Some(w) = &mut self.watch else { return };
-        let screen_height = (self.ctx.screen_rect().height() * self.ctx.pixels_per_point()) as u32;
+        // The window can be smaller than the display even when maximized.
+        let screen_height = self.ctx.input(|i| {
+            let size = i
+                .viewport()
+                .monitor_size
+                .unwrap_or_else(|| i.screen_rect().size());
+            (size.y * i.pixels_per_point()).round() as u32
+        });
         crate::diag::stage(crate::diag::Stage::Player);
         if !w.started && w.error.is_empty() && (w.media.is_some() || w.file.is_some()) {
             let result = (|| -> Result<()> {

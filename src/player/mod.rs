@@ -234,6 +234,23 @@ impl Player {
         }
         self.mpv()
             .set_property("cache-secs", if m.card.live { 2. } else { 15. })?;
+        // Googlevideo may pace an open-ended response at little more than the
+        // selected track's bitrate. Bounded ranges let mpv actually fill its cache
+        // and measure the connection. FFmpeg versions without request_size ignore it.
+        let ranges = !m.card.live
+            && !v.hls
+            && url::Url::parse(&v.url).is_ok_and(|url| {
+                url.domain()
+                    .is_some_and(|host| host.ends_with(".googlevideo.com"))
+            });
+        let _ = self.mpv().set_property(
+            "stream-lavf-o",
+            if ranges {
+                "request_size=4194304,multiple_requests=1"
+            } else {
+                ""
+            },
+        );
         let sub = (!s.music && !caption.is_empty())
             .then(|| m.subs.get(caption))
             .flatten();

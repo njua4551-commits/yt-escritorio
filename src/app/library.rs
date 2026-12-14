@@ -122,21 +122,24 @@ impl App {
             a.message(r.unwrap_or_else(|e| e));
         });
     }
-    fn show_rating(&mut self, id: &str, rating: Rating) {
+    fn show_rating(&mut self, serial: u64, id: &str, rating: Rating) {
         if let Some(w) = &mut self.watch
+            && self.serial == serial
             && w.card.id == id
         {
             w.info.rating = Some(rating);
             w.info.rating_error.clear();
+            w.rating_pending = None;
             w.rating_revision += 1;
         }
     }
 
-    fn rating_failed(&mut self, id: &str, message: String) {
+    fn rating_failed(&mut self, serial: u64, id: &str, message: String) {
         if let Some(w) = &mut self.watch
+            && self.serial == serial
             && w.card.id == id
         {
-            w.info.rating = None;
+            w.rating_pending = None;
             w.info.rating_error.clone_from(&message);
             w.rating_revision += 1;
         }
@@ -148,11 +151,13 @@ impl App {
             self.dialog = Dialog::Session;
             return;
         }
-        let Some(w) = &self.watch else { return };
-        if self.working {
+        let Some(w) = &mut self.watch else { return };
+        if self.working || w.rating_pending.is_some() {
             return;
         }
         let card = w.card.clone();
+        let serial = self.serial;
+        let account = self.account_revision;
         let value = if w.info.rating == Some(rating) {
             Rating::None
         } else {
@@ -162,24 +167,32 @@ impl App {
         let db = self.paths.db.clone();
         let id = card.id.clone();
         self.working = true;
+        w.rating_pending = Some((value, Instant::now()));
+        self.ctx.request_repaint();
         self.task(
             async move {
                 api.rate(&card.id, value).await?;
-                let db = Db::open(&db)?;
-                let liked =
-                    db.0.query_row("SELECT id FROM playlists WHERE system='liked'", [], |r| {
-                        r.get(0)
-                    })?;
-                db.in_list(liked, &card, value == Rating::Like).context(
-                    "YouTube confirmó el voto, pero no se pudo actualizar la lista local",
-                )?;
-                Ok(value)
+                // A local write failure cannot undo a confirmed YouTube vote.
+                Ok(Db::open(&db).and_then(|db| {
+                    let liked = db.0.query_row(
+                        "SELECT id FROM playlists WHERE system='liked'", [], |r| r.get(0)
+                    )?;
+                    db.in_list(liked, &card, value == Rating::Like)
+                }))
             },
             move |a, r| {
                 a.working = false;
+                if a.account_revision != account {
+                    return;
+                }
                 match r {
-                    Ok(value) => a.show_rating(&id, value),
-                    Err(e) => a.rating_failed(&id, e),
+                    Ok(local) => {
+                        a.show_rating(serial, &id, value);
+                        if local.is_err() {
+                            a.message("YouTube confirmó el voto, pero no se pudo actualizar la lista local");
+                        }
+                    }
+                    Err(e) => a.rating_failed(serial, &id, e),
                 }
             },
         );
@@ -240,6 +253,9 @@ impl App {
         });
     }
     pub fn comment_like(&mut self, c: Comment) {
+        if self.working || self.watch.as_ref().is_none_or(|w| w.comment_vote.is_some()) {
+            return;
+        }
         if !self.api.account.web() {
             self.dialog = Dialog::Session;
             return;
@@ -251,24 +267,30 @@ impl App {
         };
         let api = self.api.clone();
         let serial = self.serial;
+        let account = self.account_revision;
+        if let Some(w) = &mut self.watch {
+            w.comment_vote = Some((c.id.clone(), Instant::now()));
+        }
+        self.ctx.request_repaint();
         self.working = true;
         self.task(
             async move { api.comment_like(action).await },
             move |a, r| {
                 a.working = false;
+                if a.serial != serial || a.account_revision != account {
+                    return;
+                }
+                let Some(w) = &mut a.watch else { return };
+                w.comment_vote = None;
                 if let Err(e) = r {
                     a.message(e);
                     return;
                 }
-                if a.serial == serial
-                    && let Some(w) = &mut a.watch
-                {
-                    for t in std::iter::once(&mut w.comments).chain(w.replies.values_mut()) {
-                        if let Some(row) = t.data.items.iter_mut().find(|r| r.id == c.id) {
-                            row.liked = !c.liked;
-                            if let Ok(n) = row.likes.parse::<i64>() {
-                                row.likes = (n + if c.liked { -1 } else { 1 }).max(0).to_string();
-                            }
+                for t in std::iter::once(&mut w.comments).chain(w.replies.values_mut()) {
+                    if let Some(row) = t.data.items.iter_mut().find(|r| r.id == c.id) {
+                        row.liked = !c.liked;
+                        if let Ok(n) = row.likes.parse::<i64>() {
+                            row.likes = (n + if c.liked { -1 } else { 1 }).max(0).to_string();
                         }
                     }
                 }
@@ -340,6 +362,8 @@ impl App {
             Rating::None
         });
         let video_id = c.id.clone();
+        let serial = self.serial;
+        let account = self.account_revision;
         self.working = true;
         self.task(
             async move {
@@ -357,17 +381,20 @@ impl App {
             },
             move |a, r| {
                 a.working = false;
+                if a.account_revision != account {
+                    return;
+                }
                 match r {
                     Ok(()) => {
                         if let Some(rating) = rating {
-                            a.show_rating(&video_id, rating);
+                            a.show_rating(serial, &video_id, rating);
                         }
                         if matches!(a.route, Route::List(_)) {
                             a.reload();
                         }
                         a.message("Playlist actualizada");
                     }
-                    Err(e) if rating.is_some() => a.rating_failed(&video_id, e),
+                    Err(e) if rating.is_some() => a.rating_failed(serial, &video_id, e),
                     Err(e) => a.message(e),
                 }
             },

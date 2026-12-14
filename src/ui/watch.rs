@@ -484,6 +484,119 @@ fn owner(w: &Watching) -> Channel {
     }
     c
 }
+
+/// Only move the thumb; keep the hit box and count fixed.
+fn vote_button(
+    ui: &mut Ui,
+    up: bool,
+    label: &str,
+    selected: bool,
+    pending: Option<Instant>,
+) -> Response {
+    let (icon, action) = match (up, selected) {
+        (true, true) => (ic::THUMBS_UP, "Quitar Me gusta"),
+        (true, false) => (ic::THUMBS_UP, "Me gusta"),
+        (false, true) => (ic::THUMBS_DOWN, "Quitar No me gusta"),
+        (false, false) => (
+            ic::THUMBS_DOWN,
+            "No me gusta · YouTube no publica este contador",
+        ),
+    };
+    let fg = if selected {
+        ui.visuals().panel_fill
+    } else {
+        ui.visuals().text_color()
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), FontId::proportional(14.), fg);
+    let size = if label.is_empty() {
+        vec2(34., 34.)
+    } else {
+        vec2(galley.size().x + 49., 33.)
+    };
+    let mut button = Button::new("").min_size(size).corner_radius(18);
+    if selected {
+        button = button.fill(ui.visuals().text_color());
+    }
+    let response = ui.add(button);
+    response.widget_info(|| {
+        WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), selected, action)
+    });
+    // Keep animating even if the server answers before the gesture ends.
+    let motion = ui.style().animation_time > 0.;
+    let progress = if motion {
+        let clicked = response.clicked() && pending.is_none();
+        ui.data_mut(|d| {
+            let id = response.id.with("thumb");
+            if clicked {
+                d.insert_temp(id, Instant::now());
+            }
+            d.get_temp::<Instant>(id)
+                .map_or(1., |t| (t.elapsed().as_secs_f32() / 0.36).min(1.))
+        })
+    } else {
+        1.
+    };
+    let impulse = 4. * progress * (1. - progress).powi(2);
+    let center = response.rect.center();
+    let origin = pos2(
+        if label.is_empty() {
+            center.x
+        } else {
+            response.rect.left() + 19.
+        },
+        center.y,
+    );
+    let icon_center = origin + vec2(0., if up { -5. } else { 5. }) * impulse;
+    let icon_size = if label.is_empty() { 21. } else { 18. };
+    ui.painter().text(
+        icon_center,
+        Align2::CENTER_CENTER,
+        icon,
+        FontId::proportional(icon_size + 7. * impulse),
+        fg,
+    );
+    if !label.is_empty() {
+        ui.painter().galley(
+            pos2(response.rect.left() + 36., center.y - galley.size().y * 0.5),
+            galley,
+            fg,
+        );
+    }
+    if progress < 1. {
+        let ray_color = fg.linear_multiply(1. - progress);
+        for i in 0..6 {
+            let unit = Vec2::angled(i as f32 * std::f32::consts::TAU / 6.);
+            let from = origin + unit * (11. + progress * 4.);
+            ui.painter()
+                .line_segment([from, from + unit * 3.], Stroke::new(1.5_f32, ray_color));
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+    }
+    if let Some(at) = pending {
+        let elapsed = at.elapsed();
+        let delay = Duration::from_millis(450);
+        if elapsed < delay {
+            ui.ctx().request_repaint_after(delay - elapsed);
+        } else {
+            let angle = if motion {
+                ui.ctx().request_repaint_after(Duration::from_millis(40));
+                elapsed.as_secs_f32() * 5.
+            } else {
+                0.
+            };
+            let points = (0..=10)
+                .map(|i| origin + Vec2::angled(angle + i as f32 * 0.18) * 14.)
+                .collect();
+            ui.painter()
+                .add(Shape::line(points, Stroke::new(1.5_f32, fg)));
+            return response.on_hover_text("Guardando en YouTube…");
+        }
+    }
+    response.on_hover_text(action)
+}
+
 fn details(a: &mut App, ui: &mut Ui) {
     let Some(w) = &a.watch else { return };
     let c = w.card.clone();
@@ -517,6 +630,13 @@ fn details(a: &mut App, ui: &mut Ui) {
     } else {
         &w.info_error
     };
+    let pending = w.rating_pending;
+    let effective_rating = pending.map(|(r, _)| r).or(info.rating);
+    let saving = |button| {
+        pending.and_then(|(vote, at)| {
+            (vote == button || (vote == Rating::None && info.rating == Some(button))).then_some(at)
+        })
+    };
     if !error.is_empty() {
         small(ui, error);
         if ui.link("Volver a cargar información").clicked() {
@@ -549,23 +669,26 @@ fn details(a: &mut App, ui: &mut Ui) {
             a.music_mode();
         }
         if !offline
-            && pill(
+            && vote_button(
                 ui,
-                format!(
-                    "{}  {}",
-                    ic::THUMBS_UP,
-                    if likes.is_empty() { "Me gusta" } else { &likes }
-                ),
-                info.rating == Some(Rating::Like),
+                true,
+                if likes.is_empty() { "Me gusta" } else { &likes },
+                effective_rating == Some(Rating::Like),
+                saving(Rating::Like),
             )
             .clicked()
         {
             a.rate(Rating::Like);
         }
         if !offline
-            && pill(ui, ic::THUMBS_DOWN, info.rating == Some(Rating::Dislike))
-                .on_hover_text("No me gusta · YouTube no publica este contador")
-                .clicked()
+            && vote_button(
+                ui,
+                false,
+                "",
+                effective_rating == Some(Rating::Dislike),
+                saving(Rating::Dislike),
+            )
+            .clicked()
         {
             a.rate(Rating::Dislike);
         }
@@ -894,7 +1017,13 @@ fn comment(a: &mut App, ui: &mut Ui, c: &Comment) {
             }
             ui.label(job);
             ui.horizontal(|ui| {
-                if pill(ui, format!("{} {}", ic::THUMBS_UP, c.likes), c.liked).clicked() {
+                let pending = a
+                    .watch
+                    .as_ref()
+                    .and_then(|w| w.comment_vote.as_ref())
+                    .filter(|(id, _)| *id == c.id)
+                    .map(|(_, at)| *at);
+                if vote_button(ui, true, &c.likes, c.liked ^ pending.is_some(), pending).clicked() {
                     a.comment_like(c.clone());
                 }
                 if ui.small_button("Responder").clicked() {
@@ -932,22 +1061,18 @@ pub fn shorts(a: &mut App, ui: &mut Ui) {
             if icon(ui, ic::CARET_DOWN, "Short siguiente").clicked() {
                 a.short_step(1);
             }
-            let liked = a
+            let (liked, pending) = a
                 .watch
                 .as_ref()
-                .is_some_and(|w| w.info.rating == Some(Rating::Like));
-            let label = if liked { "Quitar Me gusta" } else { "Me gusta" };
-            let vote = ui.add_sized(
-                [34., 34.],
-                Button::new(RichText::new(ic::THUMBS_UP).size(21.))
-                    .selected(liked)
-                    .frame(liked)
-                    .corner_radius(17),
-            );
-            vote.widget_info(|| {
-                WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), liked, label)
-            });
-            if vote.on_hover_text(label).clicked() {
+                .map(|w| {
+                    let rating = w.rating_pending.map(|(r, _)| r).or(w.info.rating);
+                    (
+                        rating == Some(Rating::Like),
+                        w.rating_pending.map(|(_, at)| at),
+                    )
+                })
+                .unwrap_or((false, None));
+            if vote_button(ui, true, "", liked, pending).clicked() {
                 a.rate(Rating::Like);
             }
             if icon(ui, ic::CHAT_CIRCLE, "Detalles y comentarios").clicked()

@@ -107,7 +107,16 @@ impl AdaptiveQuality {
     }
 
     pub fn initial_height(&self, cap: u32, speed: f64, confirmed_kbps: Option<f64>) -> u32 {
-        let cautious = cap.clamp(1, 480);
+        // Prefer HD on a cold start, but avoid opening an unusually expensive
+        // track (e.g. 60 fps at double speed) before measuring the connection.
+        let expensive = self
+            .levels
+            .iter()
+            .rev()
+            .find(|l| l.height <= cap.min(720))
+            .and_then(|l| l.kbps)
+            .is_some_and(|rate| rate * speed > 2500.);
+        let cautious = cap.clamp(1, if self.live || expensive { 480 } else { 720 });
         let Some(rate) = confirmed_kbps else {
             return cautious;
         };
@@ -135,15 +144,33 @@ impl AdaptiveQuality {
         sample: BufferSample,
         bandwidth: &mut Bandwidth,
     ) -> Option<u32> {
+        let elapsed = now.duration_since(self.last_sample).as_secs_f64();
         self.last_sample = now;
         let received = sample.kbps.filter(|r| *r > 0.);
-        bandwidth.observe(now, received);
+        let current_rate = self.levels.iter().find(|l| l.height == current)?.kbps;
+        // A fast refill can start and finish between ticks. mpv's averaged
+        // cache-speed then includes idle time or even reads zero. A jump in
+        // buffered media gives a conservative estimate for that interval.
+        let refill = if sample.idle && !self.live && elapsed > 0. {
+            sample
+                .buffered
+                .zip(self.previous_buffer)
+                .zip(current_rate)
+                .filter(|((cur, prev), _)| cur - prev > 2. * speed * elapsed)
+                .map(|((cur, prev), rate)| (cur - prev) * rate / elapsed)
+        } else {
+            None
+        };
+        // A tail sample taken while idle can be far below even the bitrate
+        // we're playing. Don't carry that underestimate into the next video.
+        let transfer = received
+            .filter(|rate| !sample.idle || current_rate.is_none_or(|need| *rate >= need * speed));
+        bandwidth.observe(now, transfer.into_iter().chain(refill).reduce(f64::max));
         let draining = sample
             .buffered
             .zip(self.previous_buffer)
             .is_some_and(|(cur, prev)| cur + 0.25 * speed < prev);
         self.previous_buffer = sample.buffered;
-        let current_rate = self.levels.iter().find(|l| l.height == current)?.kbps;
         let insufficient_rate = sample
             .kbps
             .zip(current_rate)
@@ -195,7 +222,8 @@ impl AdaptiveQuality {
         }
         let healthy_since = *self.healthy_since.get_or_insert(now);
         if now < self.next_upgrade
-            || now.duration_since(healthy_since) < Duration::from_secs(10)
+            || now.duration_since(healthy_since)
+                < Duration::from_secs(if self.live { 10 } else { 3 })
             || (draining && !sample.idle)
         {
             return None;
@@ -266,7 +294,7 @@ mod tests {
         let start = Instant::now();
         let mut q = levels(false, start);
         let mut bw = Bandwidth::default();
-        for n in 1..=11 {
+        for n in 1..=4 {
             let idle = n > 2;
             let reading = BufferSample {
                 idle,
@@ -281,7 +309,7 @@ mod tests {
                     reading,
                     &mut bw
                 ),
-                (n == 11).then_some(720)
+                (n == 4).then_some(720)
             );
         }
     }
@@ -334,6 +362,53 @@ mod tests {
             next_video.initial_height(800, 1., bw.confirmed_kbps(t(90))),
             480
         );
+    }
+
+    #[test]
+    fn quick_refills_between_ticks_recover_even_when_mpv_reports_zero() {
+        let start = Instant::now();
+        let mut q = levels(false, start);
+        let mut bw = Bandwidth::default();
+        for n in 1..=9 {
+            let reading = BufferSample {
+                idle: true,
+                ..sample(15. - ((n + 5) % 7) as f64, 0.)
+            };
+            let height = q.target(
+                start + Duration::from_secs(n),
+                240,
+                720,
+                1.,
+                reading,
+                &mut bw,
+            );
+            assert_eq!(height, (n == 9).then_some(480));
+        }
+    }
+
+    #[test]
+    fn idle_tail_samples_do_not_force_the_next_video_down_to_240p() {
+        let start = Instant::now();
+        let mut q = levels(false, start);
+        q.levels.last_mut().unwrap().kbps = Some(1400.);
+        let mut bw = Bandwidth::default();
+        for n in 1..=5 {
+            let reading = BufferSample {
+                idle: true,
+                ..sample(15. - n as f64, 200.)
+            };
+            q.target(
+                start + Duration::from_secs(n),
+                720,
+                768,
+                1.,
+                reading,
+                &mut bw,
+            );
+        }
+        let rate = bw.confirmed_kbps(start + Duration::from_secs(6));
+        assert_eq!(q.initial_height(768, 1., rate), 720);
+        assert_eq!(q.initial_height(768, 1., Some(530.)), 240);
     }
 
     #[test]

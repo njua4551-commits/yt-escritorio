@@ -223,6 +223,8 @@ impl App {
                 w.posting = false;
             }
             w.info = WatchInfo::default();
+            w.rating_pending = None;
+            w.comment_vote = None;
             if !w.started && w.media.is_none() && (w.error.is_empty() || self.api.account.web()) {
                 self.resolve(false);
             }
