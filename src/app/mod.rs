@@ -65,6 +65,7 @@ pub struct Watching {
     pub segments: Vec<(f64, f64)>,
     pub hover: Instant,
     pub last_save: Instant,
+    pub sidebar_open: bool,
     pub short_panel: bool,
 }
 impl Watching {
@@ -105,6 +106,7 @@ impl Watching {
             segments: vec![],
             hover: Instant::now(),
             last_save: Instant::now(),
+            sidebar_open: false,
             short_panel: false,
         }
     }

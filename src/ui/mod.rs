@@ -58,6 +58,9 @@ pub fn draw(a: &mut App, ctx: &Context) {
     }
     if !a.full && !a.pip {
         let compact = safe.width() < 600.;
+        let player_menu = a.watch.is_some()
+            && (matches!(a.route, Route::Watch(_))
+                || (a.route == Route::Shorts && safe.width() < 860.));
         TopBottomPanel::top("top")
             .exact_height(56.)
             .show_separator_line(false)
@@ -66,7 +69,7 @@ pub fn draw(a: &mut App, ctx: &Context) {
                 if compact {
                     compact_header(a, ui);
                 } else {
-                    header(a, ui);
+                    header(a, ui, player_menu);
                 }
             });
         if compact {
@@ -110,11 +113,14 @@ pub fn draw(a: &mut App, ctx: &Context) {
                     });
                 });
         }
-        if !compact
-            && !matches!(a.route, Route::Watch(_))
-            && !(a.route == Route::Shorts && ctx.input(|i| i.screen_rect().width() < 860.))
-        {
-            let mini = a.collapsed || ctx.input(|i| i.screen_rect().width() < 1000.);
+        let narrow = safe.width() < 1000.;
+        let visible = if player_menu {
+            a.watch.as_ref().is_some_and(|w| w.sidebar_open)
+        } else {
+            !narrow || !a.collapsed
+        };
+        if !compact && visible {
+            let mini = !player_menu && (a.collapsed || narrow);
             SidePanel::left("menu")
                 .resizable(false)
                 .exact_width(if mini { 72. } else { 240. })
@@ -124,7 +130,9 @@ pub fn draw(a: &mut App, ctx: &Context) {
                         .fill(ctx.style().visuals.panel_fill)
                         .inner_margin(Margin::symmetric(if mini { 4 } else { 12 }, 8)),
                 )
-                .show(ctx, |ui| sidebar(a, ui, mini));
+                .show(ctx, |ui| {
+                    ScrollArea::vertical().show(ui, |ui| sidebar(a, ui, mini));
+                });
         }
     }
     let immersive = a.full || a.pip;
@@ -169,13 +177,6 @@ pub fn draw(a: &mut App, ctx: &Context) {
 }
 fn compact_header(a: &mut App, ui: &mut Ui) {
     ui.horizontal_centered(|ui| {
-        if matches!(
-            a.route,
-            Route::Watch(_) | Route::Channel(_, _) | Route::RemoteList { .. } | Route::List(_)
-        ) && icon(ui, ic::ARROW_LEFT, "Volver").clicked()
-        {
-            a.back();
-        }
         ui.menu_button(RichText::new(ic::LIST).size(23.), |ui| {
             for (name, r) in [
                 ("Inicio", Route::Home),
@@ -297,7 +298,7 @@ fn compact_navigation(a: &mut App, ui: &mut Ui) {
         }
     });
 }
-fn header(a: &mut App, ui: &mut Ui) {
+fn header(a: &mut App, ui: &mut Ui, player_menu: bool) {
     let r = ui.max_rect();
     let w = r.width();
     let left = if w > 920. { 192. } else { 148. };
@@ -317,19 +318,11 @@ fn header(a: &mut App, ui: &mut Ui) {
             ))
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
-            if icon(
-                ui,
-                if matches!(a.route, Route::Watch(_)) {
-                    ic::ARROW_LEFT
-                } else {
-                    ic::LIST
-                },
-                "Menú / Volver",
-            )
-            .clicked()
-            {
-                if matches!(a.route, Route::Watch(_)) {
-                    a.back();
+            if icon(ui, ic::LIST, "Menú").clicked() {
+                if player_menu {
+                    if let Some(w) = &mut a.watch {
+                        w.sidebar_open = !w.sidebar_open;
+                    }
                 } else {
                     a.collapsed = !a.collapsed;
                 }
