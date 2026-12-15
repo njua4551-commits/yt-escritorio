@@ -52,11 +52,14 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
         .rect_filled(r, if a.full || a.pip { 0 } else { 10 }, Color32::BLACK);
     let Some(w) = &mut a.watch else { return };
     let short = a.route == Route::Shorts;
-    if res.hovered() && ui.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_pressed()) {
+    let inside = ui.rect_contains_pointer(r);
+    if inside && ui.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_down()) {
         w.hover = Instant::now();
     }
     let controls = a.settings.music
         || w.hover.elapsed() < Duration::from_secs(2)
+        || Popup::is_any_open(ui.ctx())
+        || ui.ctx().dragged_id().is_some()
         || a.player.as_ref().is_none_or(|p| p.paused);
     let panel = if controls {
         if size.x < 590. { 65. } else { 74. }
@@ -122,6 +125,9 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
         return;
     }
     let Some(p) = &mut a.player else { return };
+    if a.full && inside && !controls && matches!(a.dialog, Dialog::None) {
+        ui.ctx().set_cursor_icon(CursorIcon::None);
+    }
     let movie = if p.native_window() {
         Rect::from_min_max(
             r.min,
@@ -190,6 +196,7 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
             }
         }
     }
+    let mut preview = None;
     if controls {
         let bar = Rect::from_min_max(pos2(r.left(), r.bottom() - panel), r.max);
         ui.painter()
@@ -205,7 +212,7 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
             let ui = &mut overlay;
             ui.visuals_mut().override_text_color = Some(Color32::WHITE);
             ui.spacing_mut().item_spacing = vec2(3., 1.);
-            seek(a, ui);
+            preview = seek(a, ui, r);
             ui.horizontal(|ui| {
                 let Some(p) = &a.player else { return };
                 let (paused, volume, now, total) = (p.paused, p.volume, p.pos, p.duration);
@@ -305,18 +312,28 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
             });
         }
     }
+    if let Some(p) = &mut a.player {
+        p.preview_area(ui, preview);
+    }
 }
-fn seek(a: &mut App, ui: &mut Ui) {
-    let Some(p) = &a.player else { return };
+fn seek(a: &mut App, ui: &mut Ui, player: Rect) -> Option<Rect> {
+    let p = a.player.as_ref()?;
     let (total, now) = (p.duration, p.pos);
     let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 17.), Sense::click_and_drag());
+    let res = res.on_hover_cursor(CursorIcon::PointingHand);
     let y = r.center().y;
     let track = Rect::from_min_max(pos2(r.left(), y - 1.7), pos2(r.right(), y + 1.7));
     ui.painter().rect_filled(track, 1, Color32::from_gray(110));
-    if total <= 0. {
-        return;
+    if total <= 0. || r.width() <= 0. {
+        return None;
     }
-    let x = r.left() + r.width() * (now / total).clamp(0., 1.) as f32;
+    let active = res.dragged() || res.drag_stopped() || res.clicked();
+    let pointer = (active || res.hovered())
+        .then(|| ui.input(|i| i.pointer.interact_pos()))
+        .flatten()
+        .map(|pt| pt.x.clamp(r.left(), r.right()));
+    let elapsed = r.left() + r.width() * (now / total).clamp(0., 1.) as f32;
+    let x = pointer.filter(|_| active).unwrap_or(elapsed);
     ui.painter().rect_filled(
         Rect::from_min_max(track.min, pos2(x, track.bottom())),
         1,
@@ -329,40 +346,63 @@ fn seek(a: &mut App, ui: &mut Ui) {
                 .vline(x, track.y_range(), Stroke::new(2_f32, Color32::BLACK));
         }
     }
-    if res.hovered() || res.dragged() {
-        ui.painter().circle_filled(pos2(x, y), 5., style::RED);
-        if let Some(pt) = ui.input(|i| i.pointer.interact_pos()) {
-            let t = f64::from(((pt.x - r.left()) / r.width()).clamp(0., 1.)) * total;
-            if res.clicked() || res.dragged() {
-                a.control(|p| p.seek(t));
-            }
-            res.on_hover_ui_at_pointer(|ui| {
-                if let Some(b) = a
-                    .watch
-                    .as_ref()
-                    .and_then(|w| w.media.as_ref())
-                    .and_then(|m| m.board.as_ref())
-                {
-                    let frame = (t / b.interval) as u32;
-                    let per = b.rows.saturating_mul(b.cols).max(1);
-                    if let Some(url) = b.sheets.get((frame / per) as usize)
-                        && let Some(id) = a.images.get(url, ui.ctx())
-                    {
-                        let idx = frame % per;
-                        let uv = Rect::from_min_size(
-                            pos2(
-                                (idx % b.cols) as f32 / b.cols as f32,
-                                (idx / b.cols) as f32 / b.rows as f32,
-                            ),
-                            vec2(1. / b.cols as f32, 1. / b.rows as f32),
-                        );
-                        ui.add(Image::new(id).fit_to_exact_size(vec2(144., 81.)).uv(uv));
-                    }
-                }
-                ui.label(clock(t));
-            });
-        }
+    let pointer = pointer?;
+    ui.painter().circle_filled(pos2(x, y), 5., style::RED);
+    let t = f64::from((pointer - r.left()) / r.width()) * total;
+    // Scrub through thumbnails without restarting the stream on every mouse move.
+    if res.clicked() || res.drag_stopped() {
+        a.control(|p| p.seek(t));
     }
+    let bottom = r.top() - 10.;
+    let bounds = player.intersect(ui.clip_rect()).shrink(6.);
+    if bounds.width() < 82. || bottom - bounds.top() < 30. {
+        return None;
+    }
+    let frame = a
+        .watch
+        .as_ref()?
+        .media
+        .as_ref()
+        .and_then(|m| m.board.as_ref())
+        .and_then(|b| {
+            let (url, index) = b.frame(t);
+            let sheet = a.images.storyboard(url, ui.ctx())?;
+            let [x, y, w, h] = b.crop(index, [sheet.size.x as usize, sheet.size.y as usize])?;
+            let tile = vec2(w as f32, h as f32);
+            let uv = Rect::from_min_size(
+                ((vec2(x as f32, y as f32) + Vec2::splat(0.5)) / sheet.size).to_pos2(),
+                (tile - Vec2::splat(1.)) / sheet.size,
+            );
+            let scale = ((bounds.width() - 4.).min(212.) / tile.x)
+                .min((bottom - bounds.top() - 30.).min(120.) / tile.y);
+            (scale * tile.y > 28.).then_some((sheet.id, uv, tile * scale))
+        });
+    let size = frame.map_or(vec2(82., 28.), |(_, _, v)| {
+        vec2((v.x + 4.).max(82.), v.y + 30.)
+    });
+    let left =
+        (pointer - size.x * 0.5).clamp(bounds.left(), (bounds.right() - size.x).max(bounds.left()));
+    let area = Rect::from_min_size(pos2(left, bottom - size.y), size);
+    let painter = ui.painter();
+    painter.rect_filled(area, 5, Color32::from_gray(18));
+    painter.rect_stroke(
+        area,
+        5,
+        Stroke::new(1_f32, Color32::from_gray(165)),
+        StrokeKind::Inside,
+    );
+    if let Some((id, uv, size)) = frame {
+        let image = Rect::from_center_size(area.center_top() + vec2(0., 2. + size.y / 2.), size);
+        painter.image(id, image, uv, Color32::WHITE);
+    }
+    painter.text(
+        area.center_bottom() - vec2(0., 14.),
+        Align2::CENTER_CENTER,
+        clock(t),
+        FontId::proportional(15.),
+        Color32::WHITE,
+    );
+    Some(area)
 }
 fn captions(a: &mut App, ui: &mut Ui) {
     let Some(w) = &a.watch else { return };
@@ -953,11 +993,42 @@ fn comments(a: &mut App, ui: &mut Ui) {
     }
 }
 fn comment(a: &mut App, ui: &mut Ui, c: &Comment) {
+    let linked = !c.channel_id.is_empty();
+    let mut open_channel = false;
     ui.horizontal_top(|ui| {
-        avatar(ui, &mut a.images, &c.avatar, &c.author, 32.);
+        let photo = avatar(ui, &mut a.images, &c.avatar, &c.author, 32.);
+        if linked {
+            let photo = photo.interact(Sense::click());
+            photo.widget_info(|| {
+                WidgetInfo::labeled(
+                    WidgetType::Button,
+                    true,
+                    format!("Ver canal de {}", c.author),
+                )
+            });
+            open_channel = photo
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Ver canal")
+                .clicked();
+        }
         ui.vertical(|ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.strong(&c.author);
+                if linked {
+                    let author = ui
+                        .add(Label::new(RichText::new(&c.author).strong()).sense(Sense::click()))
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text("Ver canal");
+                    if author.hovered() || author.has_focus() {
+                        ui.painter().hline(
+                            author.rect.x_range(),
+                            author.rect.bottom(),
+                            Stroke::new(1_f32, ui.visuals().text_color()),
+                        );
+                    }
+                    open_channel |= author.clicked();
+                } else {
+                    ui.strong(&c.author);
+                }
                 small(ui, &c.date);
             });
             let mut job = egui::text::LayoutJob::default();
@@ -1018,6 +1089,9 @@ fn comment(a: &mut App, ui: &mut Ui, c: &Comment) {
             });
         });
     });
+    if open_channel {
+        a.navigate(Route::Channel(c.channel_id.clone(), "videos".into()));
+    }
 }
 pub fn shorts(a: &mut App, ui: &mut Ui) {
     if a.watch.is_none() {

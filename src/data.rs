@@ -51,6 +51,8 @@ pub struct Card {
     pub title: String,
     pub channel: String,
     pub channel_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Box<Channel>>,
     pub avatar: String,
     pub thumb: String,
     pub duration: String,
@@ -234,6 +236,8 @@ pub struct Action {
 pub struct Comment {
     pub id: String,
     pub author: String,
+    #[serde(default)]
+    pub channel_id: String,
     pub avatar: String,
     pub text: String,
     pub date: String,

@@ -231,6 +231,16 @@ impl App {
                 {
                     c.subscribed = on;
                 }
+                for c in a
+                    .page
+                    .items
+                    .iter_mut()
+                    .filter_map(|item| item.profile.as_mut())
+                {
+                    if c.id == id {
+                        c.subscribed = on;
+                    }
+                }
                 a.message(if on {
                     "Suscripción guardada"
                 } else {

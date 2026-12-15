@@ -39,10 +39,75 @@ pub struct Format {
 }
 #[derive(Clone, Debug)]
 pub struct Board {
-    pub cols: u32,
-    pub rows: u32,
-    pub interval: f64,
-    pub sheets: Vec<String>,
+    cols: usize,
+    rows: usize,
+    pub tile: [usize; 2],
+    frames: usize,
+    fps: f64,
+    sheets: Vec<String>,
+}
+impl Board {
+    fn parse(f: &V, duration: f64) -> Option<Self> {
+        let dimension = |key: &str| {
+            usize::try_from(f[key].as_u64()?)
+                .ok()
+                .filter(|v| (1..=1024).contains(v))
+        };
+        let cols = dimension("columns")?;
+        let rows = dimension("rows")?;
+        let tile = [dimension("width")?, dimension("height")?];
+        let fps = f["fps"].as_f64().filter(|v| *v > 0.)?;
+        let sheets = f["fragments"]
+            .as_array()?
+            .iter()
+            .map(|v| {
+                v["url"]
+                    .as_str()
+                    .filter(|u| u.starts_with("https://"))
+                    .map(str::to_owned)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let frames = ((duration * fps).round() as usize).min(sheets.len() * cols * rows);
+        (frames > 0 && cols * tile[0] <= 1024 && rows * tile[1] <= 1024).then_some(Self {
+            cols,
+            rows,
+            tile,
+            frames,
+            fps,
+            sheets,
+        })
+    }
+
+    pub fn frame(&self, seconds: f64) -> (&str, usize) {
+        let index = ((seconds * self.fps) as usize).min(self.frames - 1);
+        let per_sheet = self.cols * self.rows;
+        (&self.sheets[index / per_sheet], index % per_sheet)
+    }
+
+    // YouTube crops the last sheet to the occupied rows and sometimes columns.
+    pub fn crop(&self, index: usize, [width, height]: [usize; 2]) -> Option<[usize; 4]> {
+        let [w, h] = self.tile;
+        let cols = width.checked_div(w)?.max(1);
+        let (x, y) = (index % cols * w, index / cols * h);
+        (x + w <= width && y + h <= height).then_some([x, y, w, h])
+    }
+}
+
+#[test]
+fn preview_uses_actual_sheet_dimensions_and_clamps_the_end() {
+    let mut format = serde_json::json!({
+        "width":320, "height":180,"columns":3,"rows":3,"fps":0.2,
+        "fragments":[{"url":"https://example.org/a"},{"url":"https://example.org/b"}]
+    });
+    let b = Board::parse(&format, 70.).unwrap();
+    assert_eq!(b.frame(44.9), ("https://example.org/a", 8));
+    assert_eq!(b.frame(45.), ("https://example.org/b", 0));
+    assert_eq!(b.frame(70.1).1, 4);
+    assert_eq!(b.crop(4, [960, 360]), Some([320, 180, 320, 180]));
+    assert_eq!(b.crop(0, [320, 180]), Some([0, 0, 320, 180]));
+    assert_eq!(b.crop(5, [320, 180]), None);
+    format["columns"] = 0.into();
+    assert!(Board::parse(&format, 70.).is_none());
 }
 #[derive(Clone, Debug)]
 pub struct Media {
@@ -211,23 +276,14 @@ fn parse(v: &V) -> Result<Media> {
         ..Default::default()
     };
     let mut formats = Vec::new();
-    let mut board = None;
+    let mut board: Option<Board> = None;
     for (i, f) in v["formats"].as_array().into_iter().flatten().enumerate() {
         let protocol = string(f, "protocol");
         if protocol == "mhtml" {
-            let fps = f["fps"].as_f64().unwrap_or(0.);
-            if fps > 0. {
-                board = Some(Board {
-                    cols: f["columns"].as_u64().unwrap_or(1).max(1) as u32,
-                    rows: f["rows"].as_u64().unwrap_or(1).max(1) as u32,
-                    interval: 1. / fps,
-                    sheets: f["fragments"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|v| v["url"].as_str().map(str::to_owned))
-                        .collect(),
-                });
+            if let Some(candidate) = Board::parse(f, duration)
+                && board.as_ref().is_none_or(|b| b.tile[0] < candidate.tile[0])
+            {
+                board = Some(candidate);
             }
             continue;
         }

@@ -72,6 +72,21 @@ impl Images {
         }
     }
     pub fn get(&mut self, url: &str, ctx: &egui::Context) -> Option<egui::load::SizedTexture> {
+        self.load(url, ctx, (640, 480))
+    }
+    pub fn storyboard(
+        &mut self,
+        url: &str,
+        ctx: &egui::Context,
+    ) -> Option<egui::load::SizedTexture> {
+        self.load(url, ctx, (1024, 1024))
+    }
+    fn load(
+        &mut self,
+        url: &str,
+        ctx: &egui::Context,
+        (width, height): (u32, u32),
+    ) -> Option<egui::load::SizedTexture> {
         if let Some(entry) = self.loaded.get_mut(url) {
             if entry.texture.is_some() {
                 entry.last_used = Instant::now();
@@ -129,8 +144,8 @@ impl Images {
                     limits.max_alloc = Some(48 << 20);
                     reader.limits(limits);
                     let im = reader.decode().ok()?;
-                    let im = if im.width() > 640 || im.height() > 480 {
-                        im.thumbnail(640, 480)
+                    let im = if im.width() > width || im.height() > height {
+                        im.thumbnail(width, height)
                     } else {
                         im
                     };

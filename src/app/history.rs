@@ -1,5 +1,5 @@
 use super::*;
-use crate::api::PlaybackHistory;
+use crate::api::{HistoryPending, PlaybackHistory};
 use tokio::{
     sync::{mpsc as channel, watch},
     task::JoinHandle,
@@ -117,6 +117,8 @@ impl HistorySync {
                     let point = *updates.borrow_and_update();
                     match send_position(&api, &paths, &id, &mut session, point).await {
                         Ok(()) => warned = false,
+                        // The history feed can lag behind an accepted checkpoint.
+                        Err(error) if error.is::<HistoryPending>() => {}
                         Err(error) if !warned => {
                             warned = true;
                             let message = format!("Historial de YouTube: {error}");

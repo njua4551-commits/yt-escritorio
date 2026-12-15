@@ -25,6 +25,8 @@ Download the **ZIP** for Linux (x86-64 or ARM64) or Windows (x86-64) from [Relea
 - **Watch history:** with your browser connected, YouTube saves your position as you watch and when you pause or leave a video. Stop halfway and you can resume there on YouTube without finishing the video first. **Watch history → YouTube account** shows the progress YouTube reports. If the point can't be confirmed, the app lets you know; this PC also keeps a local position. Preloading, downloading or opening a thumbnail without playing won't write to your account. Turn sync off under **Settings → Account and privacy → Sync playback progress with YouTube**.
 - **App updates:** the app checks for stable releases when open, at most once a day. It downloads the ZIP for your architecture and verifies its SHA-256. The same launcher opens the new version next time, without interrupting playback. **Settings → App updates** lets you check now or disable automatic downloads independently of `yt-dlp` updates.
 - **Library:** import subscriptions from FreeTube, NewPipe or Google Takeout. SQLite export includes local playlists, history and positions, not media files, cookies or OAuth tokens.
+- **Seek preview:** hover over the timeline or drag to see the timestamp and thumbnails when YouTube provides them. Release to jump to that point. In fullscreen, the cursor hides with the controls.
+- **Channels:** click a name or avatar in search results, comments or replies to open the channel when YouTube provides a link.
 - **Keyboard:** `K` or Space plays/pauses, `M` mutes, `F` toggles fullscreen and `Alt`+Left goes back. Navigate Shorts with the wheel, arrows or a vertical swipe.
 
 ## Measured performance

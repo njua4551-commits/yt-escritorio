@@ -2,7 +2,7 @@ mod actions;
 mod comments;
 mod history;
 mod library;
-pub use history::PlaybackHistory;
+pub use history::{HistoryPending, PlaybackHistory};
 pub use library::LibraryFeed;
 pub mod renderers;
 use crate::{account::Account, data::*};

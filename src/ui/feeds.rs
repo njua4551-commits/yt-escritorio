@@ -351,6 +351,10 @@ pub fn page_status(a: &mut App, ui: &mut Ui) {
                 "No hay notificaciones",
                 "Las novedades de tu cuenta aparecen acá.",
             ),
+            Route::Channel(..) => (
+                "No hay publicaciones en esta sección",
+                "El canal todavía no tiene contenido público en esta pestaña.",
+            ),
             Route::List(_) | Route::RemoteList { .. } => (
                 "Esta playlist está vacía",
                 "Guardá videos desde el botón Guardar.",
@@ -413,12 +417,146 @@ fn video_grid(ui: &mut Ui, items: usize, mut cell: impl FnMut(&mut Ui, usize, f3
             });
     }
 }
+fn channel_result(a: &mut App, ui: &mut Ui, index: usize, column: f32) -> bool {
+    let width = ui.available_width();
+    let compact = width < 720.;
+    let column = if compact { 126. } else { column };
+    let diameter = if compact {
+        88.
+    } else {
+        (column * 0.42).min(140.)
+    };
+    let height = if compact { 120. } else { diameter + 32. };
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return false;
+    }
+    let Some(c) = a.page.items[index].profile.as_deref().cloned() else {
+        return false;
+    };
+    let mut row = ui.new_child(
+        UiBuilder::new()
+            .id_salt(("canal", &c.id))
+            .max_rect(rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    let photo = row
+        .allocate_ui_with_layout(
+            vec2(column, height),
+            Layout::centered_and_justified(Direction::LeftToRight),
+            |ui| avatar(ui, &mut a.images, &c.avatar, &c.name, diameter),
+        )
+        .inner
+        .interact(Sense::click());
+    let text_width = row.available_width() - if compact { 0. } else { 162. };
+    let text_height = if compact {
+        96.
+    } else if c.description.is_empty() {
+        52.
+    } else {
+        94.
+    };
+    let name = row
+        .allocate_ui_with_layout(
+            vec2(text_width, text_height),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ui.set_width(text_width);
+                ui.spacing_mut().item_spacing.y = 4.;
+                let mut title = text::LayoutJob::default();
+                title.append(
+                    &c.name,
+                    0.,
+                    TextFormat::simple(
+                        FontId::new(
+                            if compact { 18. } else { 21. },
+                            FontFamily::Name("Negrita".into()),
+                        ),
+                        ui.visuals().text_color(),
+                    ),
+                );
+                if c.verified {
+                    title.append(
+                        ic::CHECK_CIRCLE,
+                        5.,
+                        TextFormat::simple(
+                            FontId::new(16., FontFamily::Name("phosphor-fill".into())),
+                            style::muted(ui),
+                        ),
+                    );
+                }
+                let name = ui.add(Label::new(title).truncate().sense(Sense::click()));
+                let stats = [c.handle.as_str(), c.subscribers.as_str()]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                if !stats.is_empty() {
+                    ui.add(
+                        Label::new(RichText::new(stats).size(14.).color(style::muted(ui)))
+                            .truncate(),
+                    );
+                }
+                if compact {
+                    result_subscription(a, ui, &c);
+                } else if !c.description.is_empty() {
+                    ui.add_space(4.);
+                    let mut description = text::LayoutJob::simple(
+                        c.description.clone(),
+                        FontId::proportional(14.),
+                        style::muted(ui),
+                        text_width,
+                    );
+                    description.wrap.max_rows = 2;
+                    ui.label(description);
+                }
+                name
+            },
+        )
+        .inner;
+    if !compact {
+        row.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            result_subscription(a, ui, &c)
+        });
+    }
+    let hint = format!("Ver canal de {}", c.name);
+    photo.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &hint));
+    [photo, name].into_iter().any(|r| {
+        r.on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(&hint)
+            .clicked()
+    })
+}
+
+fn result_subscription(a: &mut App, ui: &mut Ui, c: &Channel) {
+    let subscribed = c.subscribed || a.db.subscribed(&c.id).unwrap_or(false);
+    let button = if subscribed {
+        Button::new("Suscrito")
+    } else {
+        Button::new(RichText::new("Suscribirse").color(ui.visuals().panel_fill))
+            .fill(ui.visuals().text_color())
+    };
+    if ui
+        .add(button.min_size(vec2(112., 38.)).corner_radius(19))
+        .clicked()
+    {
+        a.subscribe(c.clone(), !subscribed);
+    }
+}
+
 fn rows(a: &mut App, ui: &mut Ui) {
     let w = (ui.available_width() * 0.38).clamp(120., 350.);
     let mut open = None;
     let mut remove = None;
     let mut save = None;
-    for (index, c) in a.page.items.iter().enumerate() {
+    for index in 0..a.page.items.len() {
+        let c = &a.page.items[index];
+        if matches!(a.route, Route::Search(..)) && c.profile.is_some() {
+            if channel_result(a, ui, index, w) {
+                open = Some(index);
+            }
+            continue;
+        }
         let size = vec2(ui.available_width(), w * 9. / 16. + 7.);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         if !ui.is_rect_visible(rect) {

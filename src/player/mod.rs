@@ -163,6 +163,19 @@ impl Player {
             }
         }
     }
+    pub fn preview_area(&mut self, ui: &egui::Ui, area: Option<egui::Rect>) {
+        if let Backend::Window { host, .. } = &mut self.backend {
+            let scale = ui.ctx().pixels_per_point();
+            host.preview(area.map(|r| {
+                [
+                    (r.left() * scale).floor() as i32,
+                    (r.top() * scale).floor() as i32,
+                    (r.right() * scale).ceil() as i32,
+                    (r.bottom() * scale).ceil() as i32,
+                ]
+            }));
+        }
+    }
     pub fn hide(&mut self) {
         if let Backend::Window { host, .. } = &mut self.backend {
             host.place([0; 4]);

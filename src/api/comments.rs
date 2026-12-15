@@ -3,6 +3,16 @@ use crate::data::*;
 use serde_json::Value as V;
 use std::collections::HashMap;
 
+fn author_channel(id: &V, command: &V) -> String {
+    // A comment can also link to other channels in its body or replies.
+    [id, &first(command, "browseEndpoint")["browseId"]]
+        .into_iter()
+        .filter_map(V::as_str)
+        .find(|id| id.starts_with("UC") && id.len() == 24 && valid_id(id))
+        .unwrap_or_default()
+        .into()
+}
+
 fn action(v: &V, name: &str, path: &str) -> Option<Action> {
     let body = first(v, name);
     (!body.is_null()).then(|| Action {
@@ -42,6 +52,8 @@ pub fn parse(v: &V) -> Comments {
                 let bar = lookup("toolbarSurfaceKey", "engagementToolbarSurfaceEntityPayload");
                 c.id = s(&e["properties"]["commentId"]);
                 c.author = s(&e["author"]["displayName"]);
+                c.channel_id =
+                    author_channel(&e["author"]["channelId"], &e["author"]["channelCommand"]);
                 c.avatar = s(&e["author"]["avatarThumbnailUrl"]);
                 c.text = text(&e["properties"]["content"]);
                 c.likes = text(&e["toolbar"]["likeCountNotliked"]);
@@ -69,6 +81,10 @@ pub fn parse(v: &V) -> Comments {
                 let e = first(thread, "commentRenderer");
                 c.id = s(&e["commentId"]);
                 c.author = text(&e["authorText"]);
+                c.channel_id = author_channel(
+                    &e["authorEndpoint"]["browseEndpoint"]["browseId"],
+                    &e["authorText"],
+                );
                 c.avatar = thumb(&e["authorThumbnail"]);
                 c.text = text(&e["contentText"]);
                 c.date = text(&e["publishedTimeText"]);
@@ -112,4 +128,41 @@ pub fn parse(v: &V) -> Comments {
         "comment/create_comment",
     );
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn links_only_the_author_of_a_comment_or_reply() {
+        let id = "UC4QobU6STFB0P71PMvOGN5A";
+        let endpoint = json!({"browseEndpoint":{"browseId":id}});
+        let page = json!({
+            "continuationItems":[
+                {"commentThreadRenderer":{"commentViewModel":{"commentKey":"root"}}},
+                {"commentViewModel":{"commentKey":"reply"}},
+                {"commentRenderer":{"commentId":"legacy","authorEndpoint":endpoint}},
+                {"commentRenderer":{"commentId":"deleted","contentText":{"runs":[{"navigationEndpoint":endpoint}]}}}
+            ],
+            "mutations":[
+                {"entityKey":"root","payload":{"commentEntityPayload":{
+                    "properties":{"commentId":"one"},"author":{"channelId":id}
+                }}},
+                {"entityKey":"reply","payload":{"commentEntityPayload":{
+                    "properties":{"commentId":"two"},"author":{"channelCommand":{"innertubeCommand":endpoint}}
+                }}}
+            ]
+        });
+        let comments = parse(&page);
+        assert_eq!(
+            comments
+                .items
+                .iter()
+                .map(|c| c.channel_id.as_str())
+                .collect::<Vec<_>>(),
+            [id, id, id, ""]
+        );
+    }
 }

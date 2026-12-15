@@ -160,6 +160,30 @@ fn card(k: &str, v: &V) -> Option<Card> {
             c.channel_id = s(&first(by, "browseEndpoint")["browseId"]);
             c.avatar = thumb(&v["channelThumbnailSupportedRenderers"]);
             c.thumb = thumb(v.get("thumbnail").unwrap_or(&v["thumbnails"]));
+            if c.kind == Kind::Channel {
+                // Search often uses subscriberCountText for the handle and
+                // videoCountText for the subscriber count, unlike older pages.
+                let count = text(&v["subscriberCountText"]);
+                let (handle, subscribers) = if count.starts_with('@') {
+                    (count, text(&v["videoCountText"]))
+                } else {
+                    (text(&v["handleText"]), count)
+                };
+                c.profile = Some(Box::new(Channel {
+                    id: c.id.clone(),
+                    name: c.title.clone(),
+                    avatar: c.thumb.clone(),
+                    handle,
+                    subscribers,
+                    description: text(&v["descriptionSnippet"]),
+                    verified: verified_badge(&v["ownerBadges"]) || verified_badge(&v["badges"]),
+                    subscribed: v["subscriptionButton"]["subscribed"] == true
+                        || first(&v["subscribeButton"], "subscribeButtonRenderer")["subscribed"]
+                            == true,
+                    ..Default::default()
+                }));
+                return Some(c);
+            }
             c.duration = text(&v["lengthText"]);
             c.views = text(&v["shortViewCountText"]);
             if c.views.is_empty() {
@@ -198,6 +222,29 @@ fn card(k: &str, v: &V) -> Option<Card> {
             let m = &v["metadata"]["lockupMetadataViewModel"];
             c.title = text(&m["title"]);
             let rows = &m["metadata"]["contentMetadataViewModel"]["metadataRows"];
+            if c.kind == Kind::Channel {
+                c.thumb = thumb(&v["contentImage"]);
+                let parts = &rows[0]["metadataParts"];
+                let first_part = text(&parts[0]["text"]);
+                let (handle, subscribers) = if first_part.starts_with('@') {
+                    (first_part, text(&parts[1]["text"]))
+                } else {
+                    (String::new(), first_part)
+                };
+                c.profile = Some(Box::new(Channel {
+                    id: c.id.clone(),
+                    name: c.title.clone(),
+                    avatar: c.thumb.clone(),
+                    handle,
+                    subscribers,
+                    description: text(&rows[1]["metadataParts"][0]["text"]),
+                    verified: verified(&m["title"]),
+                    subscribed: first(&v["attachmentSlot"], "subscribeButtonViewModel")["subscribed"]
+                        == true,
+                    ..Default::default()
+                }));
+                return Some(c);
+            }
             c.channel = text(&rows[0]["metadataParts"][0]["text"]);
             c.channel_id = s(&first(&rows[0], "browseEndpoint")["browseId"]);
             c.views = text(&rows[1]["metadataParts"][0]["text"]);
@@ -256,6 +303,14 @@ fn verified(title: &V) -> bool {
     nodes(&title["attachmentRuns"], "imageName")
         .iter()
         .any(|name| **name == "CHECK_CIRCLE_FILLED")
+}
+fn verified_badge(badges: &V) -> bool {
+    nodes(badges, "style").iter().any(|style| {
+        matches!(
+            style.as_str(),
+            Some("BADGE_STYLE_TYPE_VERIFIED" | "BADGE_STYLE_TYPE_VERIFIED_ARTIST")
+        )
+    })
 }
 
 fn watch_owner(secondary: &V, info: &mut WatchInfo) {
@@ -317,13 +372,7 @@ fn watch_owner(secondary: &V, info: &mut WatchInfo) {
             avatar,
             subscribers: text(&o["subscriberCountText"]),
             subscribed: sub["subscribed"].as_bool().unwrap_or(false),
-            verified: verified(title)
-                || nodes(&o["badges"], "style").iter().any(|style| {
-                    matches!(
-                        style.as_str(),
-                        Some("BADGE_STYLE_TYPE_VERIFIED" | "BADGE_STYLE_TYPE_VERIFIED_ARTIST")
-                    )
-                }),
+            verified: verified(title) || verified_badge(&o["badges"]),
             ..Default::default()
         }
     });
@@ -423,6 +472,42 @@ pub fn watch_info(v: &V) -> WatchInfo {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn mixed_and_filtered_search_return_the_same_channel_profile() {
+        let id = "UC4QobU6STFB0P71PMvOGN5A";
+        let legacy = json!({"channelRenderer":{
+            "channelId":id,"title":{"simpleText":"Canal"},
+            "thumbnail":{"thumbnails":[{"url":"//example.org/avatar"}]},
+            "ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],
+            "subscriberCountText":{"simpleText":"@canal"},
+            "videoCountText":{"simpleText":"10 suscriptores"},
+            "descriptionSnippet":{"runs":[{"text":"Descripción"}]}
+        }});
+        let modern = json!({"lockupViewModel":{
+            "contentId":id,"contentType":"LOCKUP_CONTENT_TYPE_CHANNEL",
+            "contentImage":{"decoratedAvatarViewModel":{"sources":[{"url":"https://example.org/avatar"}]}},
+            "metadata":{"lockupMetadataViewModel":{
+                "title":{"content":"Canal","attachmentRuns":[{"imageName":"CHECK_CIRCLE_FILLED"}]},
+                "metadata":{"contentMetadataViewModel":{"metadataRows":[
+                    {"metadataParts":[{"text":{"content":"@canal"}},{"text":{"content":"10 suscriptores"}}]},
+                    {"metadataParts":[{"text":{"content":"Descripción"}}]}
+                ]}}
+            }}
+        }});
+        for renderer in [modern, legacy] {
+            let results = page(&json!([renderer,{"videoRenderer":{"videoId":"test"}}]));
+            assert_eq!(results.items[0].kind, Kind::Channel);
+            let profile = results.items[0].profile.as_deref().unwrap();
+            assert_eq!(profile.id, id);
+            assert_eq!(profile.avatar, "https://example.org/avatar");
+            assert_eq!(profile.handle, "@canal");
+            assert_eq!(profile.subscribers, "10 suscriptores");
+            assert_eq!(profile.description, "Descripción");
+            assert!(profile.verified);
+            assert!(results.items[1].profile.is_none());
+        }
+    }
 
     #[test]
     fn watch_collaboration_keeps_channel_links_and_avatars_separate() {

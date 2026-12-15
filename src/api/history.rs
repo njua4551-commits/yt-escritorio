@@ -1,10 +1,14 @@
 use super::{Api, BASE, check_home_session, embedded, initial_data};
 use crate::data::{valid_id, watch};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
 use std::time::Duration;
 use url::Url;
+
+#[derive(Debug, thiserror::Error)]
+#[error("Posición de reproducción pendiente de confirmación")]
+pub struct HistoryPending;
 
 /// YouTube issues these URLs for one video, browser account and playback.
 pub struct PlaybackHistory {
@@ -69,7 +73,7 @@ impl Api {
                 return Ok(());
             }
         }
-        bail!("YouTube aún no muestra el último punto de reproducción. Puede tardar en aparecer.")
+        Err(HistoryPending.into())
     }
 }
 
