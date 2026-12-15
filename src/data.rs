@@ -222,6 +222,8 @@ pub struct Channel {
     pub subscribers: String,
     pub description: String,
     pub subscribed: bool,
+    #[serde(default)]
+    pub verified: bool,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Action {
@@ -278,6 +280,9 @@ pub struct WatchInfo {
     pub related: Page,
     pub comments: String,
     pub owner: Channel,
+    pub byline: String,
+    pub collaborators: Vec<Channel>,
+    pub membership: bool,
     pub likes: String,
     pub rating: Option<Rating>,
     pub rating_error: String,

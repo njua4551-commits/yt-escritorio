@@ -220,9 +220,11 @@ impl App {
                     return;
                 }
                 if let Some(w) = &mut a.watch
-                    && w.info.owner.id == id
+                    && let Some(channel) = std::iter::once(&mut w.info.owner)
+                        .chain(&mut w.info.collaborators)
+                        .find(|channel| channel.id == id)
                 {
-                    w.info.owner.subscribed = on;
+                    channel.subscribed = on;
                 }
                 if let Some(c) = &mut a.page.channel
                     && c.id == id

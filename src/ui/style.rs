@@ -49,6 +49,41 @@ pub fn setup(ctx: &Context, s: &Settings) -> Result<[TextureHandle; 2]> {
             .insert(0, "Sistema".into());
     }
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    fonts.font_data.insert(
+        "phosphor-fill".into(),
+        egui_phosphor::Variant::Fill.font_data().into(),
+    );
+    fonts.families.insert(
+        FontFamily::Name("phosphor-fill".into()),
+        vec!["phosphor-fill".into()],
+    );
+    let mut bold = fonts.families[&FontFamily::Proportional].clone();
+    let faces = [
+        r"C:\Windows\Fonts\seguisb.ttf",
+        "/usr/share/fonts/Roboto/Roboto-Bold.ttf",
+        "/usr/share/fonts/TTF/Roboto-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+    ];
+    if let Some(bytes) = faces.iter().find_map(|path| std::fs::read(path).ok()) {
+        fonts
+            .font_data
+            .insert("Negrita".into(), Arc::new(FontData::from_owned(bytes)));
+        bold.insert(0, "Negrita".into());
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name("Negrita".into()), bold.clone());
+    if let Ok(bytes) = std::fs::read("/usr/share/fonts/TTF/RobotoCondensed-Bold.ttf") {
+        fonts
+            .font_data
+            .insert("Titular".into(), Arc::new(FontData::from_owned(bytes)));
+        bold.insert(0, "Titular".into());
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name("Titular".into()), bold);
     ctx.set_fonts(fonts);
     for t in [Theme::Dark, Theme::Light] {
         let dark = t == Theme::Dark;

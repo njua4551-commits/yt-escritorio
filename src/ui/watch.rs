@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::Watching;
+mod byline;
 pub fn view(a: &mut App, ui: &mut Ui) {
     if a.watch.is_none() {
         return;
@@ -482,6 +483,9 @@ fn owner(w: &Watching) -> Channel {
     if c.name.is_empty() {
         c.name = w.card.channel.clone();
     }
+    if c.avatar.is_empty() {
+        c.avatar = w.card.avatar.clone();
+    }
     c
 }
 
@@ -492,6 +496,7 @@ fn vote_button(
     label: &str,
     selected: bool,
     pending: Option<Instant>,
+    joined: bool,
 ) -> Response {
     let (icon, action) = match (up, selected) {
         (true, true) => (ic::THUMBS_UP, "Quitar Me gusta"),
@@ -502,7 +507,7 @@ fn vote_button(
             "No me gusta · YouTube no publica este contador",
         ),
     };
-    let fg = if selected {
+    let fg = if selected && !joined {
         ui.visuals().panel_fill
     } else {
         ui.visuals().text_color()
@@ -510,13 +515,25 @@ fn vote_button(
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), FontId::proportional(14.), fg);
-    let size = if label.is_empty() {
+    let size = if joined {
+        vec2(if up { galley.size().x + 54. } else { 48. }, 40.)
+    } else if label.is_empty() {
         vec2(34., 34.)
     } else {
         vec2(galley.size().x + 49., 33.)
     };
-    let mut button = Button::new("").min_size(size).corner_radius(18);
-    if selected {
+    let mut corners = CornerRadius::same(20);
+    if joined {
+        if up {
+            corners.ne = 0;
+            corners.se = 0;
+        } else {
+            corners.nw = 0;
+            corners.sw = 0;
+        }
+    }
+    let mut button = Button::new("").min_size(size).corner_radius(corners);
+    if selected && !joined {
         button = button.fill(ui.visuals().text_color());
     }
     let response = ui.add(button);
@@ -544,22 +561,38 @@ fn vote_button(
         if label.is_empty() {
             center.x
         } else {
-            response.rect.left() + 19.
+            response.rect.left() + if joined { 22. } else { 19. }
         },
         center.y,
     );
     let icon_center = origin + vec2(0., if up { -5. } else { 5. }) * impulse;
-    let icon_size = if label.is_empty() { 21. } else { 18. };
+    let icon_size = if joined {
+        23.
+    } else if label.is_empty() {
+        21.
+    } else {
+        18.
+    };
     ui.painter().text(
         icon_center,
         Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(icon_size + 7. * impulse),
+        FontId::new(
+            icon_size + 7. * impulse,
+            if selected && joined {
+                FontFamily::Name("phosphor-fill".into())
+            } else {
+                FontFamily::Proportional
+            },
+        ),
         fg,
     );
     if !label.is_empty() {
         ui.painter().galley(
-            pos2(response.rect.left() + 36., center.y - galley.size().y * 0.5),
+            pos2(
+                response.rect.left() + if joined { 40. } else { 36. },
+                center.y - galley.size().y * 0.5,
+            ),
             galley,
             fg,
         );
@@ -620,99 +653,37 @@ fn details(a: &mut App, ui: &mut Ui) {
         info.likes.clone()
     };
     ui.add_space(5.);
-    ui.heading(if info.title.is_empty() {
+    let title = if info.title.is_empty() {
         &c.title
     } else {
         &info.title
-    });
+    };
+    ui.add(
+        Label::new(RichText::new(title).font(FontId::new(20., FontFamily::Name("Titular".into()))))
+            .wrap(),
+    );
     let error = if w.info_error.is_empty() {
         &info.rating_error
     } else {
         &w.info_error
     };
     let pending = w.rating_pending;
-    let effective_rating = pending.map(|(r, _)| r).or(info.rating);
-    let saving = |button| {
-        pending.and_then(|(vote, at)| {
-            (vote == button || (vote == Rating::None && info.rating == Some(button))).then_some(at)
-        })
-    };
     if !error.is_empty() {
         small(ui, error);
         if ui.link("Volver a cargar información").clicked() {
             a.watch_info();
         }
     }
-    ui.horizontal_wrapped(|ui| {
-        if !channel.name.is_empty() {
-            avatar(ui, &mut a.images, &channel.avatar, &channel.name, 40.);
-            ui.vertical(|ui| {
-                if ui
-                    .add(Button::new(RichText::new(&channel.name).strong()).frame(false))
-                    .clicked()
-                    && !channel.id.is_empty()
-                {
-                    a.navigate(Route::Channel(channel.id.clone(), "videos".into()));
-                }
-                if !channel.subscribers.is_empty() {
-                    small(ui, &channel.subscribers);
-                }
-            });
-        }
-        if !offline {
-            feeds::subscribe(a, ui, &channel);
-        }
-        if pill(ui, format!("{}  Música", ic::HEADPHONES), a.settings.music)
-            .on_hover_text("Alternar entre video y solo audio")
-            .clicked()
-        {
-            a.music_mode();
-        }
-        if !offline
-            && vote_button(
-                ui,
-                true,
-                if likes.is_empty() { "Me gusta" } else { &likes },
-                effective_rating == Some(Rating::Like),
-                saving(Rating::Like),
-            )
-            .clicked()
-        {
-            a.rate(Rating::Like);
-        }
-        if !offline
-            && vote_button(
-                ui,
-                false,
-                "",
-                effective_rating == Some(Rating::Dislike),
-                saving(Rating::Dislike),
-            )
-            .clicked()
-        {
-            a.rate(Rating::Dislike);
-        }
-        if !c.id.starts_with("local-")
-            && pill(ui, format!("{}  Compartir", ic::SHARE_FAT), false).clicked()
-        {
-            ui.ctx().copy_text(c.link());
-            a.message("Enlace copiado");
-        }
-        if pill(ui, format!("{}  Guardar", ic::BOOKMARK_SIMPLE), false).clicked() {
-            a.dialog = Dialog::Save(c.clone());
-        }
-        if !offline && pill(ui, format!("{}  Descargar", ic::DOWNLOAD_SIMPLE), false).clicked() {
-            a.dialog = Dialog::Download(c.clone());
-        }
-        if !offline {
-            ui.menu_button(ic::DOTS_THREE, |ui| {
-                if ui.button("Reportar video").clicked() {
-                    a.report_dialog(c.id.clone());
-                    ui.close();
-                }
-            });
-        }
-    });
+    ui.add_space(2.);
+    byline::Bar {
+        card: &c,
+        channel: &channel,
+        info: &info,
+        likes: &likes,
+        offline,
+        pending,
+    }
+    .show(a, ui);
     if desc.is_empty()
         && info.views.is_empty()
         && c.views.is_empty()
@@ -1023,7 +994,16 @@ fn comment(a: &mut App, ui: &mut Ui, c: &Comment) {
                     .and_then(|w| w.comment_vote.as_ref())
                     .filter(|(id, _)| *id == c.id)
                     .map(|(_, at)| *at);
-                if vote_button(ui, true, &c.likes, c.liked ^ pending.is_some(), pending).clicked() {
+                if vote_button(
+                    ui,
+                    true,
+                    &c.likes,
+                    c.liked ^ pending.is_some(),
+                    pending,
+                    false,
+                )
+                .clicked()
+                {
                     a.comment_like(c.clone());
                 }
                 if ui.small_button("Responder").clicked() {
@@ -1072,7 +1052,7 @@ pub fn shorts(a: &mut App, ui: &mut Ui) {
                     )
                 })
                 .unwrap_or((false, None));
-            if vote_button(ui, true, "", liked, pending).clicked() {
+            if vote_button(ui, true, "", liked, pending, false).clicked() {
                 a.rate(Rating::Like);
             }
             if icon(ui, ic::CHAT_CIRCLE, "Detalles y comentarios").clicked()

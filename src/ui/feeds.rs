@@ -562,14 +562,18 @@ pub fn subscribe(a: &mut App, ui: &mut Ui, c: &Channel) {
             a.subscribe(c.clone(), !on);
         }
         if on {
-            ui.menu_button(ic::BELL, |ui| {
-                for (mode, s) in [(2, "Todas"), (3, "Personalizadas"), (1, "Ninguna")] {
-                    if ui.button(s).clicked() {
-                        a.bell(c.clone(), mode);
-                        ui.close();
-                    }
-                }
-            });
+            bell(a, ui, c);
+        }
+    });
+}
+
+pub(super) fn bell(a: &mut App, ui: &mut Ui, c: &Channel) {
+    ui.menu_button(ic::BELL, |ui| {
+        for (mode, s) in [(2, "Todas"), (3, "Personalizadas"), (1, "Ninguna")] {
+            if ui.button(s).clicked() {
+                a.bell(c.clone(), mode);
+                ui.close();
+            }
         }
     });
 }

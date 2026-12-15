@@ -252,17 +252,82 @@ fn card(k: &str, v: &V) -> Option<Card> {
 fn number(v: &V) -> Option<f64> {
     v.as_f64().or_else(|| v.as_str()?.parse().ok())
 }
-pub fn owner(v: &V) -> Channel {
-    let o = first(v, "videoOwnerRenderer");
-    let sub = first(v, "subscribeButtonRenderer");
-    Channel {
-        id: s(&sub["channelId"]),
-        name: text(&o["title"]),
-        avatar: thumb(&o["thumbnail"]),
-        subscribers: text(&o["subscriberCountText"]),
-        subscribed: sub["subscribed"].as_bool().unwrap_or(false),
-        ..Default::default()
+fn verified(title: &V) -> bool {
+    nodes(&title["attachmentRuns"], "imageName")
+        .iter()
+        .any(|name| **name == "CHECK_CIRCLE_FILLED")
+}
+
+fn watch_owner(secondary: &V, info: &mut WatchInfo) {
+    let o = &secondary["owner"]["videoOwnerRenderer"];
+    let sub = &secondary["subscribeButton"]["subscribeButtonRenderer"];
+    let title = &o["attributedTitle"];
+    info.byline = text(title);
+    info.membership = o["membershipButton"].is_object();
+    let stack = &o["avatarStack"]["avatarStackViewModel"]["avatars"];
+    // Collaboration videos put the individual channel links in a dialog.
+    // Keep their identities separate: never subscribe to a combined display name.
+    let mut channels = Vec::new();
+    if stack.is_array() || !info.byline.is_empty() {
+        for item in first(&o["navigationEndpoint"], "listItems")
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let item = &item["listItemViewModel"];
+            let avatar = &item["leadingAccessory"]["avatarViewModel"];
+            let id = s(&first(&item["title"], "browseEndpoint")["browseId"]);
+            let name = text(&item["title"]);
+            if !valid_id(&id) || name.is_empty() {
+                continue;
+            }
+            let mut image = thumb(&avatar["image"]);
+            if image.is_empty() {
+                image = thumb(&stack[channels.len()]);
+            }
+            channels.push(Channel {
+                id,
+                name,
+                avatar: image,
+                verified: verified(&item["title"]),
+                subscribed:
+                    first(&item["trailingButtons"], "subscribeButtonViewModel")["subscribed"]
+                        .as_bool()
+                        .unwrap_or(false),
+                ..Default::default()
+            });
+        }
     }
+    let mut channels = channels.into_iter();
+    info.owner = channels.next().unwrap_or_else(|| {
+        let name = text(&o["title"]);
+        let mut avatar = thumb(&o["thumbnail"]);
+        if avatar.is_empty() {
+            avatar = thumb(&stack[0]);
+        }
+        Channel {
+            id: s(sub
+                .get("channelId")
+                .unwrap_or(&o["navigationEndpoint"]["browseEndpoint"]["browseId"])),
+            name: if name.is_empty() {
+                info.byline.clone()
+            } else {
+                name
+            },
+            avatar,
+            subscribers: text(&o["subscriberCountText"]),
+            subscribed: sub["subscribed"].as_bool().unwrap_or(false),
+            verified: verified(title)
+                || nodes(&o["badges"], "style").iter().any(|style| {
+                    matches!(
+                        style.as_str(),
+                        Some("BADGE_STYLE_TYPE_VERIFIED" | "BADGE_STYLE_TYPE_VERIFIED_ARTIST")
+                    )
+                }),
+            ..Default::default()
+        }
+    });
+    info.collaborators = channels.collect();
 }
 pub fn channel(v: &V, id: &str) -> Channel {
     let m = first(v, "channelMetadataRenderer");
@@ -274,6 +339,7 @@ pub fn channel(v: &V, id: &str) -> Channel {
         .collect::<Vec<_>>();
     let mut o = Channel {
         id: id.into(),
+        verified: false,
         name: text(&m["title"]),
         description: text(&m["description"]),
         avatar: thumb(&m["avatar"]),
@@ -333,10 +399,9 @@ pub fn watch_info(v: &V) -> WatchInfo {
         .into_iter()
         .find(|v| v["iconName"] == "LIKE")
         .unwrap_or(&V::Null);
-    WatchInfo {
+    let mut info = WatchInfo {
         related: page(rc),
         comments: token(section),
-        owner: owner(v),
         likes: text(&button["title"]),
         rating: watch_rating(v),
         rating_error: String::new(),
@@ -348,13 +413,53 @@ pub fn watch_info(v: &V) -> WatchInfo {
         date: text(&primary["dateText"]),
         title: text(&primary["title"]),
         views: text(&first(primary, "videoViewCountRenderer")["viewCount"]),
-    }
+        ..Default::default()
+    };
+    watch_owner(secondary, &mut info);
+    info
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn watch_collaboration_keeps_channel_links_and_avatars_separate() {
+        let item = |id: &str, name: &str| {
+            json!({"listItemViewModel":{
+                "title":{"content":name,"commandRuns":[{"browseEndpoint":{"browseId":id}}]},
+                "leadingAccessory":{"avatarViewModel":{"image":{"sources":[{"url":format!("//img/{id}")}]}}}
+            }})
+        };
+        let info = watch_info(&json!({
+            "related":{"subscribeButtonRenderer":{"channelId":"unrelated"}},
+            "videoSecondaryInfoRenderer":{"owner":{"videoOwnerRenderer":{
+                "attributedTitle":{"content":"Uno y Dos"},
+                "navigationEndpoint":{"showDialogCommand":{"listItems":[item("UC1","Uno"),item("UC2","Dos")]}}
+            }}}
+        }));
+        assert_eq!(info.byline, "Uno y Dos");
+        assert_eq!(info.owner.id, "UC1");
+        assert_eq!(info.owner.avatar, "https://img/UC1");
+        assert_eq!(info.collaborators[0].id, "UC2");
+        assert_eq!(info.collaborators[0].avatar, "https://img/UC2");
+    }
+
+    #[test]
+    fn single_channel_keeps_subscribers_and_verification() {
+        let info = watch_info(&json!({"videoSecondaryInfoRenderer":{
+            "owner":{"videoOwnerRenderer":{
+                "title":{"simpleText":"Solista"},"subscriberCountText":{"simpleText":"100"},
+                "badges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}]
+            }},
+            "subscribeButton":{"subscribeButtonRenderer":{"channelId":"UC3","subscribed":true}}
+        }}));
+        assert_eq!(info.owner.name, "Solista");
+        assert_eq!(info.owner.subscribers, "100");
+        assert!(info.owner.subscribed && info.owner.verified);
+        assert!(info.collaborators.is_empty());
+    }
 
     #[test]
     fn account_history_reads_only_the_selected_videos_resume_point() {

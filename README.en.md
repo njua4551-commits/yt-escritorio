@@ -15,7 +15,8 @@ Download the **ZIP** for Linux (x86-64 or ARM64) or Windows (x86-64) from [Relea
 ## Using the app
 
 - **Find and watch:** type a title or paste a YouTube link. A **Members only** label on the thumbnail identifies restricted videos when YouTube supplies that information. You can still play them with a connected browser account that has the required membership. If YouTube offers no recommendations, Home labels the public search selection it uses instead.
-- **Music:** tap **Música** below the player to keep the same position and switch to audio only. When the source offers separate tracks, only audio is fetched. For a combined track, the video decoder stays off.
+- **Video actions:** open **…** below the player to save or download the video. For collaborations, select the names or **Suscribirse** to choose a channel.
+- **Music:** select **… → Modo música** below the player to keep the same position and switch to audio only. When the source offers separate tracks, only audio is fetched. For a combined track, the video decoder stays off.
 - **Video quality:** in the player gear → **Quality**, **Auto** shows the current resolution. It switches down when the buffer runs low and back up after the connection stabilizes. Choosing a resolution manually keeps it fixed for that video.
 - **Dubbing:** Spanish plays when YouTube offers that audio track; otherwise the original plays. Use the player gear → **Audio track** to choose another language or **Original audio**. Your choice is remembered for future videos and after restarting. You can also change it in **Settings → Playback → Preferred audio language**.
 - **Downloads:** choose a resolution, audio format or time range. Pause, resume or retry from the queue. Completed downloads and local files play without resolving a YouTube URL.
