@@ -73,15 +73,20 @@ pub fn view(a: &mut App, ui: &mut Ui) {
                         .show(ui, |ui| {
                             ui.horizontal_top(|ui| {
                                 for h in partial {
+                                    let width = if h.card.kind == Kind::Short {
+                                        204. * 9. / 16. * 9. / 16.
+                                    } else {
+                                        204.
+                                    };
                                     ui.allocate_ui_with_layout(
-                                        vec2(204., 166.),
+                                        vec2(width, 166.),
                                         Layout::top_down(Align::Min),
                                         |ui| {
                                             if card(
                                                 ui,
                                                 &mut a.images,
                                                 &h.card,
-                                                204.,
+                                                width,
                                                 (h.pos / h.duration) as f32,
                                                 &a.settings.lang,
                                             ) {
@@ -368,9 +373,10 @@ pub fn page_status(a: &mut App, ui: &mut Ui) {
     }
 }
 fn grid(a: &mut App, ui: &mut Ui) {
+    let (shorts, videos): (Vec<_>, Vec<_>) =
+        a.page.items.iter().partition(|c| c.kind == Kind::Short);
     let mut open = None;
-    video_grid(ui, a.page.items.len(), |ui, index, width| {
-        let card = &a.page.items[index];
+    let mut draw = |ui: &mut Ui, card: &Card, width| {
         if widgets::card(
             ui,
             &mut a.images,
@@ -381,40 +387,152 @@ fn grid(a: &mut App, ui: &mut Ui) {
         ) {
             open = Some(card.clone());
         }
-    });
+    };
+    let wide = GridSize::videos(ui.available_width());
+    if shorts.is_empty() {
+        wide.show(ui, &videos, &mut draw);
+    } else {
+        let portrait = GridSize::shorts(ui.available_width());
+        if videos.is_empty() {
+            if !matches!(&a.route, Route::Channel(_, tab) if tab == "shorts") {
+                shorts_heading(ui);
+            }
+            portrait.show(ui, &shorts, &mut draw);
+        } else {
+            // Keep a complete video row above the shelf, without changing the
+            // source order used by pagination, playlists and the player.
+            let split = if videos.len() >= wide.cols {
+                wide.cols
+            } else {
+                0
+            };
+            wide.show(ui, &videos[..split], &mut draw);
+            let offset = shorts_navigation(
+                ui,
+                a.epoch,
+                shorts.len(),
+                portrait.cols,
+                a.settings.lang == "en",
+            );
+            portrait.show(
+                ui,
+                &shorts[offset..(offset + portrait.cols).min(shorts.len())],
+                &mut draw,
+            );
+            ui.add_space(12.);
+            wide.show(ui, &videos[split..], &mut draw);
+        }
+    }
     if let Some(card) = open {
         a.open(card);
     }
 }
-fn video_grid(ui: &mut Ui, items: usize, mut cell: impl FnMut(&mut Ui, usize, f32)) {
-    let width = ui.available_width();
-    let cols = ((width + 16.) / 265.).floor().clamp(1., 5.) as usize;
-    let w = (width - (cols - 1) as f32 * 16.) / cols as f32;
-    let h = w * 9. / 16. + 88.;
-    ui.spacing_mut().item_spacing.x = 16.;
-    for start in (0..items).step_by(cols) {
-        let (rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
-        if !ui.is_rect_visible(rect) {
-            continue;
-        }
-        let mut row = ui.new_child(
-            UiBuilder::new()
-                .id_salt(("fila-videos", start))
-                .max_rect(rect)
-                .layout(Layout::top_down(Align::Min)),
+fn shorts_heading(ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.;
+        ui.label(
+            RichText::new(ic::LIGHTNING)
+                .font(FontId::new(25., FontFamily::Name("phosphor-fill".into())))
+                .color(style::RED),
         );
-        StripBuilder::new(&mut row)
-            .clip(true)
-            .sizes(Size::exact(w), cols)
-            .horizontal(|mut strip| {
-                for i in start..start + cols {
-                    strip.cell(|ui| {
-                        if i < items {
-                            cell(ui, i, w);
-                        }
-                    });
+        ui.label(
+            RichText::new("Shorts").font(FontId::new(21., FontFamily::Name("Negrita".into()))),
+        );
+    });
+}
+
+fn shorts_navigation(ui: &mut Ui, epoch: u64, count: usize, cols: usize, en: bool) -> usize {
+    let id = ui.make_persistent_id(("shorts", epoch));
+    let end = count.saturating_sub(cols);
+    let mut first = ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0);
+    first = first.min(count.saturating_sub(1)) / cols * cols;
+    ui.horizontal(|ui| {
+        shorts_heading(ui);
+        if end > 0 {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let mut arrow = |enabled, glyph, label| {
+                    ui.add_enabled_ui(enabled, |ui| icon(ui, glyph, label))
+                        .inner
+                        .clicked()
+                };
+                let next = if en {
+                    "Next Shorts"
+                } else {
+                    "Siguientes Shorts"
+                };
+                let prev = if en {
+                    "Previous Shorts"
+                } else {
+                    "Shorts anteriores"
+                };
+                if arrow(first < end, ic::CARET_RIGHT, next) {
+                    first += cols;
+                }
+                if arrow(first > 0, ic::CARET_LEFT, prev) {
+                    first = first.saturating_sub(cols);
                 }
             });
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id, first));
+    ui.add_space(5.);
+    first.min(end)
+}
+
+struct GridSize {
+    cols: usize,
+    width: f32,
+    height: f32,
+    gap: f32,
+}
+impl GridSize {
+    fn videos(available: f32) -> Self {
+        let cols = ((available + 16.) / 265.).floor().clamp(1., 5.) as usize;
+        let width = (available - (cols - 1) as f32 * 16.) / cols as f32;
+        Self {
+            cols,
+            width,
+            height: width * 9. / 16. + 88.,
+            gap: 16.,
+        }
+    }
+    fn shorts(available: f32) -> Self {
+        let cols = ((available + 12.) / 194.).round().max(1.) as usize;
+        let width = ((available - (cols - 1) as f32 * 12.) / cols as f32).min(222.);
+        Self {
+            cols,
+            width,
+            height: width * 16. / 9. + 78.,
+            gap: 12.,
+        }
+    }
+    fn show(&self, ui: &mut Ui, items: &[&Card], mut cell: impl FnMut(&mut Ui, &Card, f32)) {
+        for cards in items.chunks(self.cols) {
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), self.height), Sense::hover());
+            if !ui.is_rect_visible(rect) {
+                continue;
+            }
+            let mut row = ui.new_child(
+                UiBuilder::new()
+                    .id_salt(("fila", &cards[0].id, cards[0].kind))
+                    .max_rect(rect)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            row.spacing_mut().item_spacing.x = self.gap;
+            StripBuilder::new(&mut row)
+                .clip(true)
+                .sizes(Size::exact(self.width), self.cols)
+                .horizontal(|mut strip| {
+                    for i in 0..self.cols {
+                        strip.cell(|ui| {
+                            if let Some(card) = cards.get(i) {
+                                cell(ui, card, self.width);
+                            }
+                        });
+                    }
+                });
+        }
     }
 }
 fn channel_result(a: &mut App, ui: &mut Ui, index: usize, column: f32) -> bool {
@@ -722,6 +840,13 @@ mod tests {
     #[test]
     fn scroll_does_not_change_row_height_or_feed_extent() {
         let ctx = Context::default();
+        let cards = (0..77)
+            .map(|n| Card {
+                id: n.to_string(),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        let items = cards.iter().collect::<Vec<_>>();
         for width in [1254., 960., 640., 390.] {
             let mut baseline = None;
             for offset in [0., 128., 540., 1200., 128., 0.] {
@@ -737,12 +862,16 @@ mod tests {
                             .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
                             .vertical_scroll_offset(offset)
                             .show(ui, |ui| {
-                                video_grid(ui, 77, |col, _, w| {
-                                    let top = col.max_rect().top();
-                                    if rows.last().is_none_or(|(y, _)| *y != top) {
-                                        rows.push((top, w));
-                                    }
-                                });
+                                GridSize::videos(ui.available_width()).show(
+                                    ui,
+                                    &items,
+                                    |col, _, w| {
+                                        let top = col.max_rect().top();
+                                        if rows.last().is_none_or(|(y, _)| *y != top) {
+                                            rows.push((top, w));
+                                        }
+                                    },
+                                );
                             });
                         assert!(rows.len() >= 2);
                         for pair in rows.windows(2) {

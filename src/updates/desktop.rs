@@ -126,3 +126,30 @@ pub(super) fn stage(tmp: NamedTempFile, dir: &Path, version: &Version) -> Result
     }
     Ok(Some(version.clone()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launcher_skips_older_downloads_and_incomplete_bundles() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for name in ["0.1.9", "0.1.20", "0.1.11", "0.1.21", "0.2.0-beta.1"] {
+            let bundle = dir.path().join(name);
+            let exe = bundle.join(binary());
+            fs::create_dir_all(exe.parent().unwrap())?;
+            File::create(exe)?;
+            if name != "0.1.21" {
+                File::create(bundle.join("en-uso"))?;
+            }
+        }
+        let newest = Version::new(0, 1, 20);
+        assert_eq!(
+            pending(dir.path(), &Version::new(0, 1, 8))?,
+            Some(newest.clone())
+        );
+        assert_eq!(pending(dir.path(), &newest)?, None);
+        assert_eq!(pending(dir.path(), &Version::new(1, 0, 0))?, None);
+        Ok(())
+    }
+}

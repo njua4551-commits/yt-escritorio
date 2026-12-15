@@ -117,7 +117,7 @@ pub fn thumb(
         let badge = if c.live {
             "EN VIVO"
         } else if c.kind == Kind::Short {
-            "Shorts"
+            ""
         } else {
             &c.duration
         };
@@ -163,10 +163,25 @@ fn title(ui: &mut Ui, s: &str, size: f32, width: f32) -> Response {
     );
     job.wrap.max_rows = 2;
     job.wrap.break_anywhere = false;
-    ui.add(Label::new(job).sense(Sense::click()))
+    ui.add(Label::new(job).wrap().sense(Sense::click()))
         .on_hover_cursor(CursorIcon::PointingHand)
 }
 pub fn card(ui: &mut Ui, images: &mut Images, c: &Card, w: f32, progress: f32, lang: &str) -> bool {
+    if c.kind == Kind::Short {
+        let mut click = thumb(ui, images, c, vec2(w, w * 16. / 9.), progress, lang).clicked();
+        ui.add_space(3.);
+        ui.spacing_mut().item_spacing.y = 3.;
+        click |= title(ui, &c.title, 15., w).clicked();
+        let caption = if c.views.is_empty() {
+            &c.channel
+        } else {
+            &c.views
+        };
+        if !caption.is_empty() {
+            ui.add(Label::new(RichText::new(caption).color(muted(ui)).size(13.)).truncate());
+        }
+        return click;
+    }
     let mut click = thumb(ui, images, c, vec2(w, w * 9. / 16.), progress, lang).clicked();
     ui.add_space(3.);
     ui.horizontal_top(|ui| {
@@ -202,7 +217,10 @@ pub fn row(
 ) -> bool {
     let mut click = false;
     ui.horizontal_top(|ui| {
-        click = thumb(ui, images, c, vec2(width, width * 9. / 16.), progress, lang).clicked();
+        let height = width * 9. / 16.;
+        let short = c.kind == Kind::Short;
+        let size = vec2(if short { height * 9. / 16. } else { width }, height);
+        click = thumb(ui, images, c, size, progress, lang).clicked();
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.;
             click |= title(
@@ -212,7 +230,23 @@ pub fn row(
                 ui.available_width(),
             )
             .clicked();
-            if !c.channel.is_empty() {
+            if short {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.;
+                    ui.label(RichText::new(ic::LIGHTNING).color(RED));
+                    small(ui, "Shorts");
+                    if !c.channel.is_empty() {
+                        ui.add(
+                            Label::new(
+                                RichText::new(format!("· {}", c.channel))
+                                    .size(13.)
+                                    .color(muted(ui)),
+                            )
+                            .truncate(),
+                        );
+                    }
+                });
+            } else if !c.channel.is_empty() {
                 small(ui, &c.channel);
             }
             small(

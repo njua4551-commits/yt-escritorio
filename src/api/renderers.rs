@@ -203,6 +203,9 @@ fn card(k: &str, v: &V) -> Option<Card> {
             c.id = s(&first(v, "reelWatchEndpoint")["videoId"]);
             c.title = text(&v["overlayMetadata"]["primaryText"]);
             c.views = text(&v["overlayMetadata"]["secondaryText"]);
+            if c.views.is_empty() {
+                c.views = text(&v["overlayMetadata"]["secondRow"]["metadataParts"][0]["text"]);
+            }
             c.thumb = thumb(&v["thumbnailViewModel"]);
             c.members_only = nodes(&v["thumbnailViewModel"], "thumbnailBadgeViewModel")
                 .into_iter()
@@ -287,6 +290,18 @@ fn card(k: &str, v: &V) -> Option<Card> {
         } else {
             &v["navigationEndpoint"]
         };
+        // Some channels use a standard video lockup even for a Shorts link.
+        // Only inspect this item's navigation, never recommendations or menus.
+        if c.kind == Kind::Video
+            && (first(action, "reelWatchEndpoint")["videoId"] == c.id.as_str()
+                || first(action, "webCommandMetadata")["url"]
+                    .as_str()
+                    .and_then(|url| url.strip_prefix("/shorts/"))
+                    .and_then(|path| path.split(['?', '#', '/']).next())
+                    == Some(c.id.as_str()))
+        {
+            c.kind = Kind::Short;
+        }
         c.resume.seconds = nodes(action, "watchEndpoint")
             .into_iter()
             .filter(|e| e["videoId"] == c.id.as_str())
@@ -472,6 +487,27 @@ pub fn watch_info(v: &V) -> WatchInfo {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn shorts_use_the_cards_own_destination_not_its_title_or_menu() {
+        let id = "jNQXAC9IVRw";
+        let mut item = json!({"lockupViewModel":{
+            "contentType":"LOCKUP_CONTENT_TYPE_VIDEO","contentId":id,
+            "metadata":{"lockupMetadataViewModel":{"title":{"content":"#shorts"}}},
+            "menu":{"reelWatchEndpoint":{"videoId":id}},
+            "rendererContext":{"commandContext":{"onTap":{"innertubeCommand":{
+                "watchEndpoint":{"videoId":id}
+            }}}}
+        }});
+        assert_eq!(page(&item).items[0].kind, Kind::Video);
+        item["lockupViewModel"]["rendererContext"]["commandContext"]["onTap"]["innertubeCommand"] =
+            json!({"reelWatchEndpoint":{"videoId":id}});
+        assert_eq!(page(&item).items[0].kind, Kind::Short);
+        let legacy = json!({"videoRenderer":{"videoId":id,"navigationEndpoint":{
+            "commandMetadata":{"webCommandMetadata":{"url":format!("/shorts/{id}?feature=share")}}
+        }}});
+        assert_eq!(page(&legacy).items[0].kind, Kind::Short);
+    }
 
     #[test]
     fn mixed_and_filtered_search_return_the_same_channel_profile() {

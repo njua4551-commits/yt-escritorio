@@ -173,7 +173,11 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
                                 ui,
                                 &mut a.images,
                                 &j.card,
-                                vec2(96., 54.),
+                                if j.card.kind == Kind::Short {
+                                    vec2(36., 64.)
+                                } else {
+                                    vec2(96., 54.)
+                                },
                                 0.,
                                 &a.settings.lang,
                             );

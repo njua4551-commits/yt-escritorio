@@ -14,7 +14,7 @@ Descargá de [Releases](https://github.com/njua4551-commits/yt-escritorio/releas
 
 ## Uso
 
-- **Actualizaciones:** la app busca una versión estable al abrirse y luego una vez al día mientras sigue abierta. Descarga el ZIP de tu arquitectura y comprueba su SHA-256. La versión nueva se abre desde el mismo lanzador la próxima vez, sin cortar la reproducción. En **Ajustes → Actualizaciones** podés desactivar la descarga automática o buscar en el momento. Esta opción es independiente de las actualizaciones de `yt-dlp`.
+- **Actualizaciones:** la app descarga directamente la última versión estable para tu arquitectura, aunque te hayas saltado varias versiones. Busca al abrirse y luego una vez al día, verifica el SHA-256 del ZIP y abre la nueva versión al reiniciar la app. En **Ajustes → Actualizaciones** podés desactivar la descarga automática o buscar en el momento. Esta opción es independiente de las actualizaciones de `yt-dlp`.
 - **Inicio:** elegí una miniatura o pegá un enlace de YouTube en el buscador. Cuando YouTube indica que un video es exclusivo, su miniatura muestra **Solo para miembros**. Si tenés una membresía activa en ese canal, podés reproducirlo con tu sesión de navegador. Si YouTube no entrega recomendaciones, Inicio identifica la selección de búsqueda que muestra en su lugar.
 - **Acciones del video:** debajo del reproductor, abrí **…** para guardar o descargar el video. En colaboraciones, tocá los nombres o **Suscribirse** para elegir el canal.
 - **Música:** elegí **… → Modo música** debajo del reproductor o activá **Ajustes → Reproducción → Modo música**. Conserva la posición y se puede seguir navegando con el minirreproductor. Prefiere una pista exclusivamente de audio; cuando el directo solo ofrece audio y video juntos, desactiva la decodificación de video. Desactivá la opción para recuperar la imagen.
@@ -27,6 +27,7 @@ Descargá de [Releases](https://github.com/njua4551-commits/yt-escritorio/releas
 - **Biblioteca:** en Ajustes se importan suscripciones desde FreeTube, NewPipe y Takeout; la exportación SQLite conserva la biblioteca y las posiciones. Los videos descargados son archivos externos a esa copia. El respaldo no contiene cookies ni tokens OAuth.
 - **Vista previa:** pasá el cursor por la barra de tiempo o arrastrá para ver el minuto y, si YouTube las ofrece, las miniaturas. Soltá para saltar al punto elegido. En pantalla completa el cursor se oculta junto con los controles.
 - **Canales:** abrí un canal desde su foto o nombre en la búsqueda, los comentarios y las respuestas cuando YouTube incluya el enlace.
+- **Shorts:** en Inicio y Suscripciones aparecen en una fila de miniaturas verticales. Usá las flechas para ver más o elegí uno para abrir el reproductor de Shorts.
 - **Teclado:** `K` o espacio reproduce/pausa, `M` silencia, `F` cambia pantalla completa y `Alt`+`←` vuelve. En Shorts usá la rueda, las flechas o un gesto vertical.
 
 ## Compilar escritorio

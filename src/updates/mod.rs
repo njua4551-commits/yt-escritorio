@@ -42,18 +42,41 @@ fn stable(text: &str) -> Option<Version> {
         .filter(|v| v.pre.is_empty() && v.build.is_empty())
 }
 
-impl Release {
-    fn newer(&self, installed: &Version) -> Result<Option<Version>> {
-        if self.draft || self.prerelease {
-            return Ok(None);
+fn latest_stable(releases: Vec<Release>) -> Option<(Version, Release)> {
+    releases
+        .into_iter()
+        .filter(|r| !r.draft && !r.prerelease)
+        .filter_map(|r| Some((stable(r.tag_name.strip_prefix('v')?)?, r)))
+        .max_by(|a, b| a.0.cmp(&b.0))
+}
+
+// Publishing an older maintenance build can change GitHub's "latest" pointer.
+// Compare stable versions before downloading anything, regardless of API order.
+async fn latest(client: &reqwest::Client) -> Result<(Version, Release)> {
+    let mut best = None;
+    for page in 1.. {
+        let response = client
+            .get(format!("https://api.github.com/repos/{REPO}/releases"))
+            .query(&[("per_page", 100), ("page", page)])
+            .header(reqwest::header::CACHE_CONTROL, "no-cache")
+            .send()
+            .await?
+            .error_for_status()?;
+        let more = response
+            .headers()
+            .get(reqwest::header::LINK)
+            .and_then(|h| h.to_str().ok())
+            .is_some_and(|links| links.contains("rel=\"next\""));
+        if let Some(candidate) = latest_stable(response.json().await?)
+            && best.as_ref().is_none_or(|(v, _)| candidate.0 > *v)
+        {
+            best = Some(candidate);
         }
-        let v = self
-            .tag_name
-            .strip_prefix('v')
-            .and_then(stable)
-            .context("GitHub no publicó una versión estable reconocible")?;
-        Ok((v > *installed).then_some(v))
+        if !more {
+            break;
+        }
     }
+    best.context("GitHub no publicó una versión estable reconocible")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,9 +116,12 @@ pub async fn check(
         });
     }
     let stamp = dir.join("comprobado");
+    // Once a downloaded version starts, recheck instead of inheriting the
+    // previous executable's daily cache.
+    let stamp_for =
+        |ready: Option<&Version>| format!("{installed}:{}", ready.unwrap_or(&installed));
     if mode == Check::Automatic
-        && fs::read_to_string(&stamp).ok().as_deref()
-            == Some(&pending.as_ref().unwrap_or(&installed).to_string())
+        && fs::read_to_string(&stamp).ok().as_deref() == Some(&stamp_for(pending.as_ref()))
         && let Some(age) = fs::metadata(&stamp)
             .and_then(|m| m.modified())
             .ok()
@@ -108,19 +134,8 @@ pub async fn check(
         });
     }
     let result = async {
-        let release: Release = client
-            .get(format!(
-                "https://api.github.com/repos/{REPO}/releases/latest"
-            ))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        let Some(version) = release.newer(&installed)? else {
-            return Ok(pending.clone());
-        };
-        if pending.as_ref().is_some_and(|v| *v >= version) {
+        let (version, release) = latest(&client).await?;
+        if version <= *pending.as_ref().unwrap_or(&installed) {
             return Ok(pending.clone());
         }
         let name = desktop::asset();
@@ -138,15 +153,15 @@ pub async fn check(
     .await;
     match result {
         Ok(ready) => {
-            fs::write(stamp, ready.as_ref().unwrap_or(&installed).to_string())?;
+            fs::write(stamp, stamp_for(ready.as_ref()))?;
             Ok(Checked { ready, next: DAY })
         }
         // A downloaded update remains available without a network connection.
-        Err(_) if pending.is_some() => Ok(Checked {
+        Err(_) if mode == Check::Automatic && pending.is_some() => Ok(Checked {
             ready: pending,
             next: RETRY,
         }),
-        Err(e) => Err(e),
+        Err(e) => Err(e).context("No se pudo comprobar o descargar la última versión estable"),
     }
 }
 
@@ -205,26 +220,27 @@ mod tests {
     use tokio::io::AsyncReadExt;
 
     #[test]
-    fn only_newer_stable_releases_are_eligible() {
-        let installed = Version::new(0, 1, 9);
-        let mut rel = Release {
-            tag_name: "v0.1.10".into(),
-            draft: false,
-            prerelease: false,
+    fn skip_intermediate_releases_even_when_a_backport_was_published_last() {
+        let releases = [
+            ("v0.1.9", false, false),
+            ("v0.2.1", true, false),
+            ("v0.2.0", false, true),
+            ("v0.2.0-rc.1", false, false),
+            ("v../0.3.0", false, false),
+            ("v0.1.20", false, false),
+            ("v0.1.10", false, false),
+        ]
+        .into_iter()
+        .map(|(tag, draft, prerelease)| Release {
+            tag_name: tag.into(),
+            draft,
+            prerelease,
             assets: vec![],
-        };
-        assert_eq!(rel.newer(&installed).unwrap(), Some(Version::new(0, 1, 10)));
-        rel.draft = true;
-        assert!(rel.newer(&installed).unwrap().is_none());
-        rel.draft = false;
-        rel.prerelease = true;
-        assert!(rel.newer(&installed).unwrap().is_none());
-        rel.prerelease = false;
-        for tag in ["v0.1.9", "v0.1.8"] {
-            rel.tag_name = tag.into();
-            assert!(rel.newer(&installed).unwrap().is_none());
-        }
-        assert!(stable("../0.1.10").is_none());
+        })
+        .collect();
+        let (target, release) = latest_stable(releases).unwrap();
+        assert_eq!(target, Version::new(0, 1, 20));
+        assert_eq!(release.tag_name, "v0.1.20");
     }
 
     #[tokio::test]
