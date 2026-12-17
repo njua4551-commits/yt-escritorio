@@ -1,5 +1,7 @@
 mod history;
 mod library;
+#[cfg(any(target_os = "linux", windows))]
+mod media;
 mod playback;
 mod session;
 mod updates;
@@ -141,6 +143,8 @@ pub struct App {
     resolution: Option<tokio::task::AbortHandle>,
     prefetch: Option<(String, tokio::task::AbortHandle)>,
     pub player: Option<Player>,
+    #[cfg(any(target_os = "linux", windows))]
+    media_session: Option<media::Session>,
     bandwidth: Bandwidth,
     video_texture: Option<crate::player::VideoTexture>,
     pub ctx: egui::Context,
@@ -226,6 +230,8 @@ impl App {
             resolution: None,
             prefetch: None,
             player: None,
+            #[cfg(any(target_os = "linux", windows))]
+            media_session: None,
             bandwidth: Bandwidth::default(),
             video_texture: None,
             ctx,
@@ -615,6 +621,14 @@ impl App {
             self.ctx.request_repaint_after(Duration::from_millis(500));
         }
         self.tick_video(frame);
+        #[cfg(any(target_os = "linux", windows))]
+        if self
+            .watch
+            .as_ref()
+            .is_none_or(|w| w.finished || !w.error.is_empty())
+        {
+            self.media_session = None;
+        }
         if self
             .toast
             .as_ref()

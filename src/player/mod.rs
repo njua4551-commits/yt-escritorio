@@ -396,16 +396,23 @@ impl Player {
         self.cmd(&["cycle", "pause"])
     }
     pub fn pause(&self) -> Result<()> {
-        self.mpv().set_property("pause", true)?;
+        self.set_paused(true)
+    }
+    pub fn set_paused(&self, paused: bool) -> Result<()> {
+        self.mpv().set_property("pause", paused)?;
         Ok(())
     }
     pub fn set_resume(&mut self, volume: f64, paused: bool) -> Result<()> {
         self.volume(volume)?;
-        self.mpv().set_property("pause", paused)?;
-        Ok(())
+        self.set_paused(paused)
     }
     pub fn seek(&self, pos: f64) -> Result<()> {
         self.cmd(&["seek", &pos.max(0.).to_string(), "absolute+exact"])
+    }
+    #[cfg(any(target_os = "linux", windows))]
+    pub fn seek_by(&self, seconds: f64) -> Result<()> {
+        // Use mpv's clock, not the last UI sample (up to a second old in music mode).
+        self.cmd(&["seek", &seconds.to_string(), "relative+exact"])
     }
     /// Returns true when positions sampled on either side are not continuous.
     pub fn tick(&mut self) -> bool {

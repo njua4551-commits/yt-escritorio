@@ -207,7 +207,8 @@ impl App {
         }
         let Some(p) = &mut self.player else { return };
         let was_paused = p.paused;
-        if p.tick() {
+        let clock_reset = p.tick();
+        if clock_reset {
             w.progress.reset_clock();
         }
         if p.forbidden && w.file.is_none() && !w.retried {
@@ -306,6 +307,8 @@ impl App {
         {
             self.preload_next();
         }
+        #[cfg(any(target_os = "linux", windows))]
+        self.sync_media_session(frame, clock_reset);
         self.ctx.request_repaint_after(Duration::from_millis(
             if self.settings.music || self.player.as_ref().is_some_and(|p| p.paused) {
                 950
@@ -416,7 +419,7 @@ impl App {
             self.more();
         }
     }
-    fn upcoming(&self) -> Option<&Card> {
+    pub(super) fn upcoming(&self) -> Option<&Card> {
         if self.route == Route::Shorts {
             self.page.items.get(self.short_ix + 1)
         } else if !self.playing_list.is_empty() {
@@ -480,7 +483,7 @@ impl App {
             (self.repeat && !self.playing_list.is_empty()).then_some(0)
         }
     }
-    fn next_in_list(&mut self) {
+    pub(super) fn next_in_list(&mut self) {
         if let Some(n) = self.next_list_index() {
             self.sequence = n;
             self.open_video(self.playing_list[n].clone(), None);
