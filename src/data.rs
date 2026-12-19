@@ -353,6 +353,13 @@ pub struct History {
     pub pos: f64,
     pub duration: f64,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HistoryView {
+    Local,
+    Continue,
+    YouTube,
+}
 #[derive(Clone, Debug)]
 pub struct List {
     pub id: i64,

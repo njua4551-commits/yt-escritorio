@@ -177,7 +177,7 @@ pub struct App {
     pub jobs: Vec<Download>,
     pub status_filter: String,
     pub remote_subs: bool,
-    pub remote_history: bool,
+    pub history_view: HistoryView,
     pub playing_list: Vec<Card>,
     pub sequence: usize,
     pub repeat: bool,
@@ -266,7 +266,7 @@ impl App {
             jobs: vec![],
             status_filter: String::new(),
             remote_subs: false,
-            remote_history: false,
+            history_view: HistoryView::Local,
             playing_list: vec![],
             sequence: 0,
             repeat: false,
@@ -394,8 +394,16 @@ impl App {
                 self.start_video(card, None);
                 return;
             }
-            Route::History if !self.remote_history => {
-                self.page.items = self.history.iter().map(|h| h.card.clone()).collect();
+            Route::History if self.history_view != HistoryView::YouTube => {
+                self.page.items = self
+                    .history
+                    .iter()
+                    .filter(|h| {
+                        self.history_view == HistoryView::Local
+                            || (h.pos > 2. && h.pos < h.duration - 2.)
+                    })
+                    .map(|h| h.card.clone())
+                    .collect();
                 return;
             }
             Route::List(id) => {

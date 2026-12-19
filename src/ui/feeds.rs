@@ -58,47 +58,6 @@ pub fn view(a: &mut App, ui: &mut Ui) {
     scroll.show(ui, |ui| {
         match a.route.clone() {
             Route::Home => {
-                let partial: Vec<_> = a
-                    .history
-                    .iter()
-                    .filter(|h| h.pos > 2. && h.pos < h.duration - 2.)
-                    .take(16)
-                    .cloned()
-                    .collect();
-                if !partial.is_empty() {
-                    ui.heading("Continuar viendo");
-                    ui.add_space(5.);
-                    ScrollArea::horizontal()
-                        .id_salt("continuar")
-                        .show(ui, |ui| {
-                            ui.horizontal_top(|ui| {
-                                for h in partial {
-                                    let width = if h.card.kind == Kind::Short {
-                                        204. * 9. / 16. * 9. / 16.
-                                    } else {
-                                        204.
-                                    };
-                                    ui.allocate_ui_with_layout(
-                                        vec2(width, 166.),
-                                        Layout::top_down(Align::Min),
-                                        |ui| {
-                                            if card(
-                                                ui,
-                                                &mut a.images,
-                                                &h.card,
-                                                width,
-                                                (h.pos / h.duration) as f32,
-                                                &a.settings.lang,
-                                            ) {
-                                                a.open(h.card);
-                                            }
-                                        },
-                                    );
-                                }
-                            });
-                        });
-                    ui.add_space(14.);
-                }
                 if restoring {
                     let en = a.settings.lang == "en";
                     ui.horizontal_wrapped(|ui| {
@@ -206,11 +165,25 @@ pub fn view(a: &mut App, ui: &mut Ui) {
                     if chip(
                         ui,
                         if en { "On this PC" } else { "En este equipo" },
-                        !a.remote_history,
+                        a.history_view == HistoryView::Local,
                     )
                     .clicked()
                     {
-                        a.remote_history = false;
+                        a.history_view = HistoryView::Local;
+                        a.reload();
+                    }
+                    if chip(
+                        ui,
+                        if en {
+                            "Continue watching"
+                        } else {
+                            "Continuar viendo"
+                        },
+                        a.history_view == HistoryView::Continue,
+                    )
+                    .clicked()
+                    {
+                        a.history_view = HistoryView::Continue;
                         a.reload();
                     }
                     if a.api.account.web()
@@ -221,14 +194,14 @@ pub fn view(a: &mut App, ui: &mut Ui) {
                             } else {
                                 "Cuenta de YouTube"
                             },
-                            a.remote_history,
+                            a.history_view == HistoryView::YouTube,
                         )
                         .clicked()
                     {
-                        a.remote_history = true;
+                        a.history_view = HistoryView::YouTube;
                         a.reload();
                     }
-                    if !a.remote_history
+                    if a.history_view == HistoryView::Local
                         && !a.history.is_empty()
                         && pill(
                             ui,
@@ -336,7 +309,11 @@ pub fn page_status(a: &mut App, ui: &mut Ui) {
         }
     } else if a.page.items.is_empty() {
         let (t, d) = match a.route {
-            Route::History if a.remote_history => (
+            Route::History if a.history_view == HistoryView::Continue => (
+                "No hay videos pendientes",
+                "Acá aparecen los videos que dejaste a medias en este equipo.",
+            ),
+            Route::History if a.history_view == HistoryView::YouTube => (
                 "No hay videos en el historial de YouTube",
                 "Si pausaste el historial en YouTube, los videos nuevos no se guardan en la cuenta.",
             ),
@@ -698,7 +675,7 @@ fn rows(a: &mut App, ui: &mut Ui) {
                         &mut a.images,
                         c,
                         w,
-                        if a.route == Route::History && a.remote_history {
+                        if a.route == Route::History && a.history_view == HistoryView::YouTube {
                             c.resume.fraction(&c.duration)
                         } else {
                             progress(&a.history, &c.id)
@@ -709,7 +686,8 @@ fn rows(a: &mut App, ui: &mut Ui) {
                     }
                 },
             );
-            if (a.route == Route::History && !a.remote_history) || matches!(a.route, Route::List(_))
+            if (a.route == Route::History && a.history_view != HistoryView::YouTube)
+                || matches!(a.route, Route::List(_))
             {
                 if icon(ui, ic::X, "Quitar").clicked() {
                     remove = Some(c.clone());

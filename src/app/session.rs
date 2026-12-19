@@ -174,7 +174,11 @@ impl App {
             api = localized;
         }
         self.remote_subs = api.account.active();
-        self.remote_history = api.account.web();
+        self.history_view = if api.account.web() {
+            HistoryView::YouTube
+        } else {
+            HistoryView::Local
+        };
         let remember = self.settings.browser != api.account.browser_source();
         if remember {
             self.settings.browser = api.account.browser_source().to_owned();
