@@ -111,7 +111,11 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
         }
     });
     ui.add_space(4.);
-    small(ui, &a.settings.folder.display().to_string());
+    ui.add(
+        Label::new(RichText::new(a.settings.folder.display().to_string()).color(style::muted(ui)))
+            .truncate(),
+    )
+    .on_hover_text(a.settings.folder.display().to_string());
     ui.add_space(8.);
     ui.horizontal_wrapped(|ui| {
         for (key, label) in [
@@ -123,7 +127,17 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
             ("error", "Con error"),
             ("canceled", "Canceladas"),
         ] {
-            if chip(ui, label, a.status_filter == key).clicked() {
+            let count = a
+                .jobs
+                .iter()
+                .filter(|j| key.is_empty() || j.state == key)
+                .count();
+            let caption = if count > 0 {
+                format!("{label}  {count}")
+            } else {
+                label.to_owned()
+            };
+            if chip(ui, &caption, a.status_filter == key).clicked() {
                 a.status_filter = key.into();
             }
         }
@@ -147,15 +161,28 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
             ui,
             ic::DOWNLOAD_SIMPLE,
             "No hay descargas en esta vista",
-            "Elegí Descargar debajo de un video para verlo sin conexión.",
+            if a.jobs.is_empty() {
+                "Debajo del video, elegí … → Descargar para verlo sin conexión."
+            } else {
+                "Elegí Todas para ver el resto de las descargas."
+            },
         );
         return;
     }
-    let wide = ui.available_width() >= 660.;
+    let wide = ui.available_width() >= 710.;
+    let compact = ui.available_width() < 550.;
+    let status = if compact { 104. } else { 192. };
+    let actions = if wide { 148. } else { 80. };
+    // A remainder column remembers the previous title width after a resize.
+    let title = ui.available_width()
+        - status
+        - actions
+        - 2. * ui.spacing().item_spacing.x
+        - ui.spacing().scroll.allocated_width();
     TableBuilder::new(ui)
-        .column(Column::remainder().at_least(125.))
-        .column(Column::exact(if wide { 184. } else { 107. }))
-        .column(Column::exact(if wide { 108. } else { 79. }))
+        .column(Column::exact(title.max(64.)))
+        .column(Column::exact(status))
+        .column(Column::exact(actions))
         .header(30., |mut h| {
             for label in ["Video", "Estado", "Acciones"] {
                 h.col(|ui| {
@@ -164,27 +191,54 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
             }
         })
         .body(|body| {
-            body.rows(79., jobs.len(), |mut row| {
+            body.rows(100., jobs.len(), |mut row| {
                 let j = &jobs[row.index()];
                 row.col(|ui| {
                     ui.horizontal_top(|ui| {
-                        if wide {
+                        if wide && !j.card.thumb.is_empty() {
                             thumb(
                                 ui,
                                 &mut a.images,
                                 &j.card,
                                 if j.card.kind == Kind::Short {
-                                    vec2(36., 64.)
+                                    vec2(45., 80.)
                                 } else {
-                                    vec2(96., 54.)
+                                    vec2(144., 81.)
                                 },
                                 0.,
                                 &a.settings.lang,
                             );
                         }
                         ui.vertical(|ui| {
-                            ui.add(Label::new(&j.card.title).truncate());
-                            small(ui, &j.preset);
+                            ui.add(
+                                Label::new(RichText::new(&j.card.title).strong().size(15.))
+                                    .truncate(),
+                            )
+                            .on_hover_text(&j.card.title);
+                            let mut info = j.preset.clone();
+                            if !j.card.channel.is_empty() {
+                                info.push_str("  ·  ");
+                                info.push_str(&j.card.channel);
+                            }
+                            ui.add(
+                                Label::new(RichText::new(&info).color(style::muted(ui))).truncate(),
+                            )
+                            .on_hover_text(info);
+                            if let Some(file) = &j.file {
+                                let name = std::path::Path::new(file)
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy();
+                                ui.add(
+                                    Label::new(
+                                        RichText::new(name.as_ref())
+                                            .small()
+                                            .color(style::muted(ui)),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(file);
+                            }
                             if let (Some(x), Some(y)) = (j.start, j.end) {
                                 small(ui, &format!("{} – {}", clock(x), clock(y)));
                             }
@@ -193,27 +247,53 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
                 });
                 row.col(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(state(&j.state));
+                        let (glyph, color) = match j.state.as_str() {
+                            "done" => (
+                                ic::CHECK_CIRCLE,
+                                if ui.visuals().dark_mode {
+                                    Color32::from_rgb(84, 211, 145)
+                                } else {
+                                    Color32::from_rgb(10, 112, 61)
+                                },
+                            ),
+                            "running" => (ic::DOWNLOAD_SIMPLE, ui.visuals().hyperlink_color),
+                            "error" => (ic::WARNING_CIRCLE, ui.visuals().error_fg_color),
+                            "paused" => (ic::PAUSE, style::muted(ui)),
+                            "canceled" => (ic::X, style::muted(ui)),
+                            _ => (ic::CLOCK, style::muted(ui)),
+                        };
+                        ui.add(
+                            Label::new(
+                                RichText::new(format!("{glyph}  {}", state(&j.state)))
+                                    .color(color)
+                                    .strong(),
+                            )
+                            .truncate(),
+                        );
                         if j.state == "running" || j.state == "paused" {
                             let p = &j.progress;
-                            ui.add(
-                                ProgressBar::new(if p.total == 0 {
-                                    0.
-                                } else {
-                                    p.bytes as f32 / p.total as f32
-                                })
-                                .show_percentage(),
-                            );
-                            small(
-                                ui,
-                                &format!(
-                                    "{:.1}/{:.1} MiB · {:.1} MiB/s · {}",
-                                    mib(p.bytes as f64),
-                                    mib(p.total as f64),
-                                    mib(p.speed),
-                                    clock(p.eta)
-                                ),
-                            );
+                            if p.total > 0 {
+                                ui.add(
+                                    ProgressBar::new(p.bytes as f32 / p.total as f32)
+                                        .show_percentage(),
+                                );
+                            }
+                            if p.bytes > 0 {
+                                let mut size = format!("{:.1}", mib(p.bytes as f64));
+                                if !compact && p.total > 0 {
+                                    size.push_str(&format!(" de {:.1}", mib(p.total as f64)));
+                                }
+                                small(ui, &format!("{size} MiB"));
+                            } else if j.state == "running" {
+                                small(ui, "Preparando…");
+                            }
+                            if j.state == "running" && p.speed > 0. {
+                                let mut speed = format!("{:.1} MiB/s", mib(p.speed));
+                                if !compact && p.eta > 0. {
+                                    speed.push_str(&format!(" · faltan {}", clock(p.eta)));
+                                }
+                                small(ui, &speed);
+                            }
                         }
                         if j.state == "error" {
                             ui.add(Label::new(&j.error).truncate())
@@ -222,7 +302,7 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
                     });
                 });
                 row.col(|ui| {
-                    job_actions(a, ui, j);
+                    job_actions(a, ui, j, wide);
                 });
             });
         });
@@ -230,7 +310,7 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
 fn mib(n: f64) -> f64 {
     n / 1048576.
 }
-fn state(s: &str) -> &str {
+pub(super) fn state(s: &str) -> &str {
     match s {
         "running" => "En curso",
         "queued" => "En cola",
@@ -241,11 +321,16 @@ fn state(s: &str) -> &str {
         _ => s,
     }
 }
-fn job_actions(a: &mut App, ui: &mut Ui, j: &Download) {
+fn job_actions(a: &mut App, ui: &mut Ui, j: &Download, wide: bool) {
     let mut change = None;
     ui.horizontal(|ui| {
         if j.state == "done" {
-            if icon(ui, ic::PLAY, "Reproducir sin conexión").clicked()
+            let play = if wide {
+                pill(ui, format!("{}  Reproducir", ic::PLAY), false)
+            } else {
+                icon(ui, ic::PLAY, "Reproducir sin conexión")
+            };
+            if play.clicked()
                 && let Some(f) = &j.file
             {
                 if std::path::Path::new(f).is_file() {

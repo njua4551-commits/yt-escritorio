@@ -302,8 +302,19 @@ impl Bar<'_> {
                 a.dialog = Dialog::Save(self.card.clone());
             }
             if !self.offline {
+                let download = a
+                    .jobs
+                    .iter()
+                    .find(|j| j.card.id == self.card.id && j.state != "canceled");
+                let caption = match download.map(|j| j.state.as_str()) {
+                    Some("running") => "Descarga en curso",
+                    Some("queued") => "Descarga en cola",
+                    Some("paused") => "Descarga pausada",
+                    Some("done") => "Descargar otra versión",
+                    _ => "Descargar",
+                };
                 if ui
-                    .button(format!("{}  Descargar", ic::DOWNLOAD_SIMPLE))
+                    .button(format!("{}  {caption}", ic::DOWNLOAD_SIMPLE))
                     .clicked()
                 {
                     ui.close();

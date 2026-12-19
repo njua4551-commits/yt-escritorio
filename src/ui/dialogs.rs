@@ -232,6 +232,24 @@ fn body(a: &mut App, d: Dialog, ui: &mut Ui) {
         }
         Dialog::Download(c) => {
             ui.strong(&c.title);
+            for job in a
+                .jobs
+                .iter()
+                .filter(|j| j.card.id == c.id && j.state != "canceled")
+                .take(3)
+            {
+                let mut label = format!("{} · {}", job.preset, super::library::state(&job.state));
+                if let (Some(start), Some(end)) = (job.start, job.end) {
+                    label.push_str(&format!(" · {} – {}", clock(start), clock(end)));
+                }
+                if job.state == "running" && job.progress.total > 0 {
+                    label.push_str(&format!(
+                        " · {:.0}%",
+                        100. * job.progress.bytes as f64 / job.progress.total as f64
+                    ));
+                }
+                small(ui, &label);
+            }
             if let Some(m) = a.watch.as_ref().and_then(|w| w.media.as_ref())
                 && m.card.id == c.id
                 && m.size > 0
@@ -285,7 +303,8 @@ fn body(a: &mut App, d: Dialog, ui: &mut Ui) {
                 let r = a.queue.add(&a.db, &c, &a.preset, &a.settings.folder, range);
                 if a.feedback(r).is_some() {
                     a.dialog = Dialog::None;
-                    a.message("Video agregado a Descargas");
+                    a.refresh_jobs();
+                    a.message(format!("Descarga en cola · {}", a.preset));
                 }
             }
         }

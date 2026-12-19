@@ -201,37 +201,95 @@ fn compact_header(a: &mut App, ui: &mut Ui) {
                 .id(Id::new("search"))
                 .hint_text("Buscar en YouTube"),
         );
-        if edit.changed() {
-            a.search_focus = true;
-            a.suggest_at = Some(Instant::now());
-        }
-        if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
-            || icon(ui, ic::MAGNIFYING_GLASS, "Buscar").clicked()
-        {
+        suggestions(a, ui, &edit, edit.rect);
+        if icon(ui, ic::MAGNIFYING_GLASS, "Buscar").clicked() {
             a.search(a.query.clone());
         }
-        if a.search_focus && !a.suggestions.is_empty() {
-            Area::new(Id::new("sugerencias-compactas"))
-                .order(Order::Foreground)
-                .fixed_pos(edit.rect.left_bottom())
-                .show(ui.ctx(), |ui| {
-                    Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_width(edit.rect.width() - 12.);
-                        for s in a.suggestions.clone().into_iter().take(6) {
-                            if ui
-                                .add_sized(
-                                    [ui.available_width(), 40.],
-                                    Button::new(&s).frame(false),
-                                )
-                                .clicked()
-                            {
-                                a.search(s);
-                            }
-                        }
-                    });
-                });
-        }
     });
+}
+fn suggestions(a: &mut App, ui: &Ui, edit: &Response, field: Rect) {
+    if edit.clicked() || edit.changed() || edit.gained_focus() {
+        a.search_focus = true;
+        a.suggestions = a.db.searches(a.query.trim()).unwrap_or_default();
+        a.recent_count = a.suggestions.len();
+        a.suggestion_index = None;
+        a.suggest_at = Some(Instant::now());
+    }
+    let room = ui.ctx().screen_rect().bottom() - field.bottom() - 24.;
+    let n = a.suggestions.len().min(8).min((room / 40.) as usize);
+    let mut index = a.suggestion_index.filter(|&i| i < n && a.search_focus);
+    if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+        let q = index.map_or(&a.query, |i| &a.suggestions[i]);
+        a.search(q.clone());
+        return;
+    }
+    if !a.search_focus || n == 0 {
+        return;
+    }
+    if edit.has_focus() {
+        if ui.input(|i| i.key_pressed(Key::ArrowDown)) {
+            index = Some(index.map_or(0, |i| (i + 1) % n));
+        } else if ui.input(|i| i.key_pressed(Key::ArrowUp)) {
+            index = Some(index.map_or(n - 1, |i| (i + n - 1) % n));
+        }
+    }
+    a.suggestion_index = index;
+    let mut pick = None;
+    let popup = Area::new(Id::new("sugerencias"))
+        .order(Order::Foreground)
+        .fixed_pos(field.left_bottom() + vec2(0., 5.))
+        .show(ui.ctx(), |ui| {
+            Frame::popup(ui.style())
+                .corner_radius(15)
+                .inner_margin(6)
+                .show(ui, |ui| {
+                    ui.set_width(field.width() - 14.);
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    for (i, s) in a.suggestions.iter().take(n).enumerate() {
+                        let recent = i < a.recent_count;
+                        let glyph = if recent {
+                            ic::CLOCK_COUNTER_CLOCKWISE
+                        } else {
+                            ic::MAGNIFYING_GLASS
+                        };
+                        let (rect, r) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::click());
+                        r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, s));
+                        if r.hovered() || r.has_focus() || index == Some(i) {
+                            ui.painter().rect_filled(rect, 9, style::surface(ui));
+                        }
+                        ui.painter().text(
+                            rect.left_center() + vec2(20., 0.),
+                            Align2::CENTER_CENTER,
+                            glyph,
+                            FontId::proportional(19.),
+                            style::muted(ui),
+                        );
+                        let text =
+                            Rect::from_min_max(rect.min + vec2(42., 0.), rect.max - vec2(10., 0.));
+                        ui.scope_builder(
+                            UiBuilder::new()
+                                .max_rect(text)
+                                .layout(Layout::left_to_right(Align::Center)),
+                            |ui| {
+                                ui.add(
+                                    Label::new(RichText::new(s).size(15.))
+                                        .sense(Sense::hover())
+                                        .truncate(),
+                                );
+                            },
+                        );
+                        if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            pick = Some(s.clone());
+                        }
+                    }
+                });
+        });
+    if let Some(q) = pick {
+        a.search(q);
+    } else if !edit.has_focus() && !popup.response.contains_pointer() {
+        a.search_focus = false;
+    }
 }
 fn compact_navigation(a: &mut App, ui: &mut Ui) {
     let en = a.settings.lang == "en";
@@ -248,7 +306,7 @@ fn compact_navigation(a: &mut App, ui: &mut Ui) {
             ),
             (
                 ic::DOWNLOAD_SIMPLE,
-                if en { "Library" } else { "Biblioteca" },
+                if en { "Downloads" } else { "Descargas" },
                 Route::Downloads,
             ),
         ] {
@@ -349,7 +407,11 @@ fn header(a: &mut App, ui: &mut Ui, player_menu: bool) {
     ui.painter().rect_stroke(
         field,
         20,
-        Stroke::new(1_f32, ui.visuals().widgets.noninteractive.bg_stroke.color),
+        if ui.memory(|m| m.has_focus(Id::new("search"))) {
+            Stroke::new(1.5_f32, ui.visuals().hyperlink_color)
+        } else {
+            Stroke::new(1_f32, ui.visuals().widgets.noninteractive.bg_stroke.color)
+        },
         StrokeKind::Inside,
     );
     let split = field.right() - 49.;
@@ -371,7 +433,10 @@ fn header(a: &mut App, ui: &mut Ui, player_menu: bool) {
     );
     let edit = Rect::from_min_max(
         field.min + vec2(15., 4.),
-        pos2(split - 5., field.bottom() - 4.),
+        pos2(
+            split - if a.query.is_empty() { 5. } else { 36. },
+            field.bottom() - 4.,
+        ),
     );
     let er = ui.put(
         edit,
@@ -386,14 +451,20 @@ fn header(a: &mut App, ui: &mut Ui, player_menu: bool) {
             })
             .font(FontId::proportional(16.)),
     );
-    if er.clicked() || er.changed() {
-        a.search_focus = true;
-        a.suggestions = a.db.searches(a.query.trim()).unwrap_or_default();
-        a.suggest_at = Some(Instant::now());
+    if !a.query.is_empty()
+        && ui
+            .put(
+                Rect::from_center_size(pos2(split - 18., field.center().y), vec2(30., 30.)),
+                Button::new(ic::X).frame(false),
+            )
+            .on_hover_text("Borrar búsqueda")
+            .clicked()
+    {
+        a.query.clear();
+        er.request_focus();
+        a.search_focus = false;
     }
-    if er.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-        a.search(a.query.clone());
-    }
+    suggestions(a, ui, &er, field);
     if ui
         .put(
             br,
@@ -415,38 +486,6 @@ fn header(a: &mut App, ui: &mut Ui, player_menu: bool) {
             .clicked()
         {
             a.dialog = Dialog::Voice;
-        }
-    }
-    if a.search_focus && !a.suggestions.is_empty() {
-        let mut pick = None;
-        Area::new(Id::new("sugerencias"))
-            .order(Order::Foreground)
-            .fixed_pos(field.left_bottom() + vec2(0., 5.))
-            .show(ui.ctx(), |ui| {
-                Frame::popup(ui.style()).corner_radius(12).show(ui, |ui| {
-                    ui.set_width(field.width() - 14.);
-                    for s in a.suggestions.iter().take(8) {
-                        if ui
-                            .add_sized(
-                                [ui.available_width(), 31.],
-                                Button::new(format!("{}   {s}", ic::MAGNIFYING_GLASS)).frame(false),
-                            )
-                            .clicked()
-                        {
-                            pick = Some(s.clone());
-                        }
-                    }
-                });
-            });
-        if let Some(s) = pick {
-            a.search(s);
-        } else if ui.input(|i| {
-            i.pointer.any_pressed()
-                && i.pointer.interact_pos().is_some_and(|p| {
-                    !Rect::from_min_max(field.min, field.max + vec2(0., 295.)).contains(p)
-                })
-        }) {
-            a.search_focus = false;
         }
     }
     let rr = Rect::from_min_max(pos2(r.right() - right + 3., r.top()), r.right_bottom());
@@ -565,7 +604,7 @@ fn sidebar(a: &mut App, ui: &mut Ui, mini: bool) {
         let label = if en { english } else { es };
         let selected = a.route == r;
         let (rect, response) = ui.allocate_exact_size(
-            vec2(ui.available_width(), if mini { 48. } else { 40. }),
+            vec2(ui.available_width(), if mini { 62. } else { 40. }),
             Sense::click(),
         );
         if selected || response.hovered() {
@@ -578,13 +617,26 @@ fn sidebar(a: &mut App, ui: &mut Ui, mini: bool) {
             rect.left() + 24.
         };
         ui.painter().text(
-            pos2(x, rect.center().y),
+            pos2(x, rect.center().y - if mini { 9. } else { 0. }),
             Align2::CENTER_CENTER,
             glyph,
             FontId::proportional(23.),
             color,
         );
-        if !mini {
+        if mini {
+            let short = if r == Route::Subscriptions {
+                if en { "Subs" } else { "Suscritos" }
+            } else {
+                label
+            };
+            ui.painter().text(
+                pos2(x, rect.center().y + 14.),
+                Align2::CENTER_CENTER,
+                short,
+                FontId::proportional(10.5),
+                color,
+            );
+        } else {
             ui.painter().text(
                 pos2(rect.left() + 56., rect.center().y),
                 Align2::LEFT_CENTER,
@@ -593,11 +645,35 @@ fn sidebar(a: &mut App, ui: &mut Ui, mini: bool) {
                 color,
             );
         }
+        if r == Route::Downloads {
+            let count = a
+                .jobs
+                .iter()
+                .filter(|j| matches!(j.state.as_str(), "running" | "queued"))
+                .count();
+            if count > 0 {
+                let center = if mini {
+                    rect.center() + vec2(13., -17.)
+                } else {
+                    rect.right_center() - vec2(20., 0.)
+                };
+                ui.painter()
+                    .circle_filled(center, 10., Color32::from_rgb(198, 22, 35));
+                ui.painter().text(
+                    center,
+                    Align2::CENTER_CENTER,
+                    count.min(99).to_string(),
+                    FontId::proportional(11.),
+                    Color32::WHITE,
+                );
+            }
+        }
         response.widget_info(|| {
             WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label)
         });
         if response.on_hover_text(label).clicked() {
             a.navigate(r);
+            a.collapsed = true;
         }
         ui.add_space(-5.);
     }

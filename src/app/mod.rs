@@ -163,6 +163,8 @@ pub struct App {
     pub watch: Option<Watching>,
     pub query: String,
     pub suggestions: Vec<String>,
+    pub recent_count: usize,
+    pub suggestion_index: Option<usize>,
     pub suggest_at: Option<Instant>,
     pub search_focus: bool,
     pub collapsed: bool,
@@ -250,9 +252,11 @@ impl App {
             watch: None,
             query: String::new(),
             suggestions: vec![],
+            recent_count: 0,
+            suggestion_index: None,
             suggest_at: None,
             search_focus: false,
-            collapsed: false,
+            collapsed: true,
             theatre: false,
             full: false,
             pip: false,
@@ -286,6 +290,7 @@ impl App {
         };
         a.restore_browser();
         a.reload();
+        a.refresh_jobs();
         if a.settings.update {
             a.update_tool(false);
         }
@@ -401,6 +406,7 @@ impl App {
                 return;
             }
             Route::Downloads => {
+                self.status_filter.clear();
                 self.refresh_jobs();
                 return;
             }
@@ -571,8 +577,14 @@ impl App {
     }
     pub fn refresh_jobs(&mut self) {
         match crate::downloads::rows(&self.db) {
-            Ok(v) => self.jobs = v,
-            Err(e) => self.page_error = e.to_string(),
+            Ok(v) => {
+                if self.route == Route::Downloads {
+                    self.page_error.clear();
+                }
+                self.jobs = v;
+            }
+            Err(e) if self.route == Route::Downloads => self.page_error = e.to_string(),
+            Err(_) => (),
         }
         self.jobs_at = Instant::now();
     }
@@ -609,15 +621,14 @@ impl App {
         if self.suggest_at.is_some() {
             self.ctx.request_repaint_after(Duration::from_millis(240));
         }
-        if self.route == Route::Downloads && self.jobs_at.elapsed() > Duration::from_millis(450) {
-            self.refresh_jobs();
-        }
-        if self.route == Route::Downloads
-            && self
-                .jobs
-                .iter()
-                .any(|d| matches!(d.state.as_str(), "queued" | "running"))
+        if self
+            .jobs
+            .iter()
+            .any(|d| matches!(d.state.as_str(), "queued" | "running"))
         {
+            if self.jobs_at.elapsed() > Duration::from_millis(450) {
+                self.refresh_jobs();
+            }
             self.ctx.request_repaint_after(Duration::from_millis(500));
         }
         self.tick_video(frame);
