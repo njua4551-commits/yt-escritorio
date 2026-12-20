@@ -589,6 +589,32 @@ impl App {
                 if self.route == Route::Downloads {
                     self.page_error.clear();
                 }
+                let mut notices = Vec::new();
+                for old in self
+                    .jobs
+                    .iter()
+                    .filter(|j| matches!(j.state.as_str(), "queued" | "running"))
+                {
+                    if let Some(j) = v.iter().find(|j| j.id == old.id) {
+                        let kind = if j.start.is_some() {
+                            "Fragmento"
+                        } else {
+                            "Archivo"
+                        };
+                        match j.state.as_str() {
+                            "done" => notices.push(format!("{kind} guardado · {}", j.card.title)),
+                            "error" => notices.push(format!(
+                                "Falló la descarga de {} · {}",
+                                j.card.title,
+                                j.error.chars().take(160).collect::<String>()
+                            )),
+                            _ => (),
+                        }
+                    }
+                }
+                if !notices.is_empty() {
+                    self.message(notices.join("\n"));
+                }
                 self.jobs = v;
             }
             Err(e) if self.route == Route::Downloads => self.page_error = e.to_string(),

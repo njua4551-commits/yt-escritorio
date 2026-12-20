@@ -270,6 +270,7 @@ fn body(a: &mut App, d: Dialog, ui: &mut Ui) {
                     }
                 });
             ui.checkbox(&mut a.range, "Descargar solo un fragmento");
+            let mut range = None;
             if a.range {
                 ui.horizontal(|ui| {
                     ui.label("Desde");
@@ -285,26 +286,43 @@ fn body(a: &mut App, d: Dialog, ui: &mut Ui) {
                             .hint_text("1:30"),
                     );
                 });
+                use crate::downloads::clip_time;
+                range = clip_time(&a.from)
+                    .zip(clip_time(&a.to))
+                    .filter(|(x, y)| y > x);
+                if let Some((x, y)) = range {
+                    small(ui, &format!("Duración: {:.2} s", y - x));
+                    small(
+                        ui,
+                        "Si falla el corte directo, se descargará el original temporalmente.",
+                    );
+                } else {
+                    small(
+                        ui,
+                        "Indicá inicio y fin en segundos o m:ss. El fin debe ser posterior.",
+                    );
+                }
             }
             small(ui, &a.settings.folder.display().to_string());
-            if pill(ui, "Agregar a la cola", true).clicked() {
-                let range = if a.range {
-                    let parse = |x: &str| timecode(x).or_else(|| x.parse().ok());
-                    match (parse(&a.from), parse(&a.to)) {
-                        (Some(x), Some(y)) => Some((x, y)),
-                        _ => {
-                            a.message("Ingresá inicio y fin en segundos o m:ss");
-                            return;
-                        }
-                    }
-                } else {
-                    None
-                };
+            if ui
+                .add_enabled_ui(!a.range || range.is_some(), |ui| {
+                    pill(
+                        ui,
+                        if a.range {
+                            "Descargar fragmento"
+                        } else {
+                            "Agregar a la cola"
+                        },
+                        true,
+                    )
+                })
+                .inner
+                .clicked()
+            {
                 let r = a.queue.add(&a.db, &c, &a.preset, &a.settings.folder, range);
                 if a.feedback(r).is_some() {
                     a.dialog = Dialog::None;
                     a.refresh_jobs();
-                    a.message(format!("Descarga en cola · {}", a.preset));
                 }
             }
         }

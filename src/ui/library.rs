@@ -272,11 +272,8 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
                         );
                         if j.state == "running" || j.state == "paused" {
                             let p = &j.progress;
-                            if p.total > 0 {
-                                ui.add(
-                                    ProgressBar::new(p.bytes as f32 / p.total as f32)
-                                        .show_percentage(),
-                                );
+                            if let Some(r) = p.ratio() {
+                                ui.add(ProgressBar::new(r).show_percentage());
                             }
                             if p.bytes > 0 {
                                 let mut size = format!("{:.1}", mib(p.bytes as f64));
@@ -285,7 +282,7 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
                                 }
                                 small(ui, &format!("{size} MiB"));
                             } else if j.state == "running" {
-                                small(ui, "Preparando…");
+                                small(ui, p.label());
                             }
                             if j.state == "running" && p.speed > 0. {
                                 let mut speed = format!("{:.1} MiB/s", mib(p.speed));

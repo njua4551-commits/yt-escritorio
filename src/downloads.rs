@@ -19,10 +19,45 @@ pub const PRESETS: [&str; 6] = ["4K", "1080p", "720p", "480p", "M4A", "MP3"];
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Progress {
+    pub phase: String,
+    pub fraction: Option<f32>,
     pub bytes: u64,
     pub total: u64,
     pub speed: f64,
     pub eta: f64,
+}
+impl Progress {
+    pub fn ratio(&self) -> Option<f32> {
+        self.fraction
+            .or_else(|| (self.total > 0).then(|| (self.bytes as f32 / self.total as f32).min(0.99)))
+    }
+    pub fn label(&self) -> &str {
+        if self.phase.is_empty() {
+            "Preparando"
+        } else {
+            &self.phase
+        }
+    }
+}
+pub fn clip_time(text: &str) -> Option<f64> {
+    let text = text.trim();
+    if !text.contains(':') {
+        return text
+            .replace(',', ".")
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= 0.);
+    }
+    let mut parts = text.split(':');
+    let mut seconds = parts.next()?.parse::<u32>().ok()?;
+    for (i, part) in parts.enumerate() {
+        let n = part.parse::<u32>().ok()?;
+        if n >= 60 || i > 1 {
+            return None;
+        }
+        seconds = seconds.checked_mul(60)?.checked_add(n)?;
+    }
+    Some(seconds.into())
 }
 #[derive(Clone, Debug)]
 pub struct Download {
@@ -91,7 +126,7 @@ impl Queue {
                 continue;
             }
             if db.0.execute(
-                "UPDATE downloads SET state='running',error='' WHERE id=? AND state='queued'",
+                "UPDATE downloads SET state='running',error='',progress='{}' WHERE id=? AND state='queued'",
                 [j.id],
             )? != 1
             {
@@ -227,17 +262,208 @@ async fn run(
             (info["duration"].as_f64().unwrap_or(0.) * info["tbr"].as_f64().unwrap_or(0.) * 125.)
                 as u64
         });
-    let fraction = match (j.start, j.end, info["duration"].as_f64()) {
-        (Some(a), Some(b), Some(d)) if d > 0. => ((b - a) / d).min(1.),
-        _ => 1.,
+    let db = Db::open(&p.db)?;
+    let mut notify = move |progress: Progress| -> Result<()> {
+        db.0.execute(
+            "UPDATE downloads SET progress=? WHERE id=? AND state='running'",
+            params![serde_json::to_string(&progress)?, j.id],
+        )?;
+        ctx.request_repaint();
+        Ok(())
     };
+    let clip = j.start.zip(j.end);
+    let duration = info["duration"].as_f64().unwrap_or_default();
+    if let Some((a, b)) = clip {
+        ensure!(
+            duration > 0. && a < duration && b <= duration + 0.05,
+            "El fragmento debe estar dentro del video (duración: {})",
+            clock(duration)
+        );
+    }
+    let fraction = clip.map_or(1., |(a, b)| (b - a) / duration);
     let required = (size as f64 * fraction * 2.) as u64 + 32 * 1024 * 1024;
     ensure!(
         fs2::available_space(folder)? > required,
         "No hay espacio suficiente (se estiman {} MiB con temporales)",
         required >> 20
     );
-    let mut cmd = make()?;
+    let Some((start, end)) = clip else {
+        return transfer(
+            make()?,
+            j,
+            folder,
+            &url,
+            size,
+            false,
+            &mut stop,
+            &mut notify,
+        )
+        .await;
+    };
+    let temp = tempfile::Builder::new()
+        .prefix(".yt-clip-")
+        .tempdir_in(folder)?;
+    let length = end - start;
+    notify(Progress {
+        phase: "Recortando".into(),
+        ..Default::default()
+    })?;
+    let direct = transfer(
+        make()?,
+        j,
+        temp.path(),
+        &url,
+        required / 2,
+        true,
+        &mut stop,
+        &mut notify,
+    )
+    .await;
+    let audio = matches!(j.preset.as_str(), "MP3" | "M4A");
+    let valid = async |path: &Path| -> bool {
+        let Ok(result) = tool("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-show_entries",
+                "format=duration:stream=codec_type",
+                "-of",
+                "json",
+            ])
+            .arg(path)
+            .output()
+            .await
+        else {
+            return false;
+        };
+        let Ok(v) = serde_json::from_slice::<Value>(&result.stdout) else {
+            return false;
+        };
+        let has = |kind: &str| {
+            v["streams"]
+                .as_array()
+                .is_some_and(|s| s.iter().any(|x| x["codec_type"] == kind))
+        };
+        result.status.success()
+            && has("audio")
+            && (audio || has("video"))
+            && v["format"]["duration"]
+                .as_str()
+                .and_then(|s| s.parse::<f64>().ok())
+                .is_some_and(|d| d > 0. && (d - length).abs() <= 0.45)
+    };
+    let output = match direct {
+        Ok(path) if valid(Path::new(&path)).await => PathBuf::from(path),
+        _ => {
+            ensure!(
+                matches!(stop.try_recv(), Err(oneshot::error::TryRecvError::Empty)),
+                "Interrumpida"
+            );
+            ensure!(
+                fs2::available_space(folder)? > size.saturating_mul(3).saturating_add(required),
+                "No hay espacio para el recorte local"
+            );
+            let source = temp.path().join("original");
+            tokio::fs::create_dir(&source).await?;
+            notify(Progress {
+                phase: "Bajando original".into(),
+                ..Default::default()
+            })?;
+            let input = transfer(
+                make()?,
+                j,
+                &source,
+                &url,
+                size,
+                false,
+                &mut stop,
+                &mut notify,
+            )
+            .await?;
+            let ext = if audio {
+                j.preset.to_lowercase()
+            } else {
+                "mp4".into()
+            };
+            let out = temp
+                .path()
+                .join(
+                    Path::new(&input)
+                        .file_name()
+                        .context("Archivo sin nombre")?,
+                )
+                .with_extension(ext);
+            notify(Progress {
+                phase: "Recortando".into(),
+                ..Default::default()
+            })?;
+            let mut ff = tool("ffmpeg");
+            ff.args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-ss",
+                &start.to_string(),
+                "-i",
+                &input,
+                "-t",
+                &length.to_string(),
+            ]);
+            if audio {
+                ff.arg("-vn");
+            } else {
+                ff.args(["-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac"]);
+            }
+            ff.arg(&out);
+            let result =
+                tokio::select! {_=&mut stop=>anyhow::bail!("Interrumpida"),r=ff.output()=>r?};
+            ensure!(
+                result.status.success(),
+                "Error al recortar: {}",
+                last_error(&result.stderr)
+            );
+            ensure!(
+                valid(&out).await,
+                "No se pudo verificar la duración o las pistas del fragmento"
+            );
+            out
+        }
+    };
+    let name = output
+        .file_stem()
+        .context("Fragmento sin nombre")?
+        .to_string_lossy();
+    let ext = output
+        .extension()
+        .context("Fragmento sin extensión")?
+        .to_string_lossy();
+    let dest = folder.join(format!("{name} [{start}-{end}s].{ext}"));
+    ensure!(!dest.exists(), "Ya existe un archivo con ese nombre");
+    tokio::fs::rename(output, &dest).await?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+fn tool(name: &str) -> tokio::process::Command {
+    let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    crate::resources::command(
+        crate::resources::sidecar_resource(&exe).unwrap_or_else(|| exe.into()),
+    )
+}
+#[allow(clippy::too_many_arguments)]
+async fn transfer(
+    mut cmd: tokio::process::Command,
+    j: &Download,
+    folder: &Path,
+    url: &str,
+    size: u64,
+    section: bool,
+    stop: &mut oneshot::Receiver<()>,
+    notify: &mut impl Fn(Progress) -> Result<()>,
+) -> Result<String> {
     cmd.args(["--newline","--progress","--continue","--no-overwrites","--restrict-filenames","--trim-filenames","150","--paths"]).arg(folder)
         .arg("--paths").arg(format!("temp:{}",folder.join(".yt-parciales").join(j.id.to_string()).display()))
         .arg("-o").arg(format!("%(title).95B [%(id)s]-{}.%(ext)s",j.id))
@@ -248,35 +474,41 @@ async fn run(
     } else {
         cmd.args(["--merge-output-format", "mkv"]);
     }
-    if let (Some(a), Some(b)) = (j.start, j.end) {
+    if section && let (Some(a), Some(b)) = (j.start, j.end) {
         cmd.args([
             "--download-sections",
             &format!("*{a}-{b}"),
             "--force-keyframes-at-cuts",
+            "--downloader-args",
+            "ffmpeg_o:-progress pipe:2 -nostats",
         ]);
     }
     #[cfg(unix)]
     cmd.process_group(0);
     let mut child = cmd
-        .args(["--", &url])
+        .args(["--", url])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
     let mut lines = BufReader::new(child.stdout.take().context("Sin salida de yt-dlp")?).lines();
     let mut err = BufReader::new(child.stderr.take().context("Sin diagnóstico de yt-dlp")?).lines();
-    let db = Db::open(&p.db)?;
     let mut file = None;
     let mut msg = String::new();
     let (mut stdout, mut stderr) = (true, true);
     while stdout || stderr {
         tokio::select! {
-            _=&mut stop=>{kill_tree(&mut child).await;anyhow::bail!("Interrumpida");}
-            line=err.next_line(),if stderr=>match line?{Some(s)=>msg=s,None=>stderr=false},
+            _=&mut *stop=>{kill_tree(&mut child).await;anyhow::bail!("Interrumpida");}
+            line=err.next_line(),if stderr=>match line?{Some(s)=>{
+                if section && let Some(us)=s.strip_prefix("out_time_us=").and_then(|s|s.parse::<f64>().ok()) && let Some((a,b))=j.start.zip(j.end){
+                    notify(Progress{phase:"Recortando".into(),fraction:Some((us/1e6/(b-a)).clamp(0.,0.99) as f32),..Default::default()})?;
+                } else if !s.is_empty() {msg=s;}
+            },None=>stderr=false},
             line=lines.next_line(),if stdout=>match line?{Some(s)=>{
                 if let Some(v)=s.strip_prefix("F "){file=serde_json::from_str::<String>(v).ok();}
                 if let Some(v)=s.strip_prefix("P ") && let Ok(v)=serde_json::from_str::<Value>(v){
-                    let progress=Progress{bytes:v["bytes"].as_u64().unwrap_or(0),total:v["total"].as_u64().or(v["estimate"].as_u64()).unwrap_or(size),speed:v["speed"].as_f64().unwrap_or(0.),eta:v["eta"].as_f64().unwrap_or(0.)};
-                    db.0.execute("UPDATE downloads SET progress=? WHERE id=? AND state='running'",params![serde_json::to_string(&progress)?,j.id])?;ctx.request_repaint();
+                    let mut progress=Progress{bytes:v["bytes"].as_u64().unwrap_or(0),total:v["total"].as_u64().or(v["estimate"].as_u64()).unwrap_or(size),speed:v["speed"].as_f64().unwrap_or(0.),eta:v["eta"].as_f64().unwrap_or(0.),..Default::default()};
+                    progress.phase=if section || progress.bytes>=progress.total && progress.total>0 {"Procesando"} else if j.start.is_some() {"Bajando original"} else {"Descargando"}.into();
+                    notify(progress)?;
                 }
             },None=>stdout=false}
         }
@@ -319,4 +551,18 @@ fn last_error(b: &[u8]) -> String {
         .chars()
         .take(400)
         .collect()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn clip_times_and_legacy_progress() {
+        assert_eq!(clip_time(" 1:02:03 "), Some(3723.));
+        assert_eq!(clip_time("2,5"), Some(2.5));
+        for bad in ["-1:10", "NaN", "1:65", "0:12abc", "1:2:3:4"] {
+            assert_eq!(clip_time(bad), None);
+        }
+        let p: Progress = serde_json::from_str(r#"{"bytes":1,"total":2}"#).unwrap();
+        assert_eq!(p.ratio(), Some(0.5));
+    }
 }

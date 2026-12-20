@@ -202,6 +202,34 @@ fn download_and_decode() -> Result<()> {
         decoded.success(),
         "El archivo no se pudo decodificar sin red"
     );
+    queue.add(&db, &m.card, "480p", &paths.downloads, Some((4., 10.)))?;
+    let clip = rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(150), async {
+            loop {
+                let j = downloads::rows(&db)?.remove(0);
+                ensure!(j.state != "error", "{}", j.error);
+                if j.state == "done" {
+                    return j.file.context("Fragmento sin archivo");
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        })
+        .await?
+    })?;
+    let probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+            &clip,
+        ])
+        .output()?;
+    let seconds = std::str::from_utf8(&probe.stdout)?.trim().parse::<f64>()?;
+    ensure!((seconds - 6.).abs() < 0.45 && clip != file && std::path::Path::new(&file).is_file());
+    println!("Fragmento 4–10 s: {seconds} s");
     println!(
         "{}: {} calidades, {} idiomas, archivo decodificado sin protocolos de red",
         m.card.title,

@@ -78,6 +78,52 @@ pub fn draw(a: &mut App, ctx: &Context) {
                 .frame(Frame::NONE.fill(ctx.style().visuals.panel_fill))
                 .show(ctx, |ui| compact_navigation(a, ui));
         }
+        if a.route != Route::Downloads
+            && let Some(job) = a
+                .jobs
+                .iter()
+                .find(|j| j.state == "running")
+                .or_else(|| a.jobs.iter().find(|j| j.state == "queued"))
+        {
+            let p = &job.progress;
+            let mut status = if job.state == "queued" {
+                "En cola".to_owned()
+            } else {
+                p.label().to_owned()
+            };
+            if job.state == "running"
+                && let Some(r) = p.ratio()
+            {
+                status.push_str(&format!(" · {:.0} %", 100. * r));
+                if p.eta > 0. && !compact {
+                    status.push_str(&format!(" · faltan {}", clock(p.eta)));
+                }
+            }
+            let title = job.card.title.clone();
+            let ratio = p.ratio().filter(|_| job.state == "running");
+            TopBottomPanel::bottom("descarga_activa")
+                .exact_height(38.)
+                .show(ctx, |ui| {
+                    ui.horizontal_centered(|ui| {
+                        if ui.button("Descargas").clicked() {
+                            a.navigate(Route::Downloads);
+                        }
+                        if let Some(r) = ratio {
+                            ui.add(
+                                ProgressBar::new(r)
+                                    .desired_width(if compact { 48. } else { 118. })
+                                    .desired_height(7.),
+                            );
+                        } else {
+                            ui.spinner();
+                        }
+                        ui.strong(status);
+                        if !compact {
+                            ui.add(Label::new(title).truncate());
+                        }
+                    });
+                });
+        }
         if a.settings.music
             && !matches!(a.route, Route::Watch(_) | Route::Shorts)
             && let Some(w) = &a.watch
