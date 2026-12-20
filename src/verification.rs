@@ -176,6 +176,10 @@ fn download_and_decode() -> Result<()> {
                 let j = downloads::rows(&db)?.pop().context("Descarga ausente")?;
                 ensure!(j.state != "error", "{}", j.error);
                 if j.state == "done" {
+                    ensure!(
+                        j.progress.bytes > 0 && j.progress.ratio().is_some(),
+                        "Se perdió el progreso de yt-dlp"
+                    );
                     return j.file.context("Descarga sin archivo");
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;

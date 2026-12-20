@@ -238,15 +238,9 @@ fn body(a: &mut App, d: Dialog, ui: &mut Ui) {
                 .filter(|j| j.card.id == c.id && j.state != "canceled")
                 .take(3)
             {
-                let mut label = format!("{} · {}", job.preset, super::library::state(&job.state));
+                let mut label = format!("{} · {}", job.preset, super::library::state(job));
                 if let (Some(start), Some(end)) = (job.start, job.end) {
                     label.push_str(&format!(" · {} – {}", clock(start), clock(end)));
-                }
-                if job.state == "running" && job.progress.total > 0 {
-                    label.push_str(&format!(
-                        " · {:.0}%",
-                        100. * job.progress.bytes as f64 / job.progress.total as f64
-                    ));
                 }
                 small(ui, &label);
             }

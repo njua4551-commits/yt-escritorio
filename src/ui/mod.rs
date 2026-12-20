@@ -91,9 +91,8 @@ pub fn draw(a: &mut App, ctx: &Context) {
             } else {
                 p.label().to_owned()
             };
-            if job.state == "running"
-                && let Some(r) = p.ratio()
-            {
+            if job.state == "running" {
+                let r = p.ratio().unwrap_or_default();
                 status.push_str(&format!(" · {:.0} %", 100. * r));
                 if p.eta > 0. && !compact {
                     status.push_str(&format!(" · faltan {}", clock(p.eta)));

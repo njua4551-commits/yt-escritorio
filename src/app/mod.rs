@@ -660,10 +660,10 @@ impl App {
             .iter()
             .any(|d| matches!(d.state.as_str(), "queued" | "running"))
         {
-            if self.jobs_at.elapsed() > Duration::from_millis(450) {
+            if self.jobs_at.elapsed() > Duration::from_millis(120) {
                 self.refresh_jobs();
             }
-            self.ctx.request_repaint_after(Duration::from_millis(500));
+            self.ctx.request_repaint_after(Duration::from_millis(150));
         }
         self.tick_video(frame);
         #[cfg(any(target_os = "linux", windows))]

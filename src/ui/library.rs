@@ -262,9 +262,11 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
                             "canceled" => (ic::X, style::muted(ui)),
                             _ => (ic::CLOCK, style::muted(ui)),
                         };
+                        let ratio = j.progress.ratio().unwrap_or_default();
+                        let status_text = state(j);
                         ui.add(
                             Label::new(
-                                RichText::new(format!("{glyph}  {}", state(&j.state)))
+                                RichText::new(format!("{glyph}  {status_text}"))
                                     .color(color)
                                     .strong(),
                             )
@@ -272,17 +274,13 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
                         );
                         if j.state == "running" || j.state == "paused" {
                             let p = &j.progress;
-                            if let Some(r) = p.ratio() {
-                                ui.add(ProgressBar::new(r).show_percentage());
-                            }
+                            ui.add(ProgressBar::new(ratio).desired_height(7.));
                             if p.bytes > 0 {
                                 let mut size = format!("{:.1}", mib(p.bytes as f64));
                                 if !compact && p.total > 0 {
                                     size.push_str(&format!(" de {:.1}", mib(p.total as f64)));
                                 }
                                 small(ui, &format!("{size} MiB"));
-                            } else if j.state == "running" {
-                                small(ui, p.label());
                             }
                             if j.state == "running" && p.speed > 0. {
                                 let mut speed = format!("{:.1} MiB/s", mib(p.speed));
@@ -307,15 +305,25 @@ pub fn downloads(a: &mut App, ui: &mut Ui) {
 fn mib(n: f64) -> f64 {
     n / 1048576.
 }
-pub(super) fn state(s: &str) -> &str {
-    match s {
-        "running" => "En curso",
+pub(super) fn state(job: &Download) -> String {
+    let label = match job.state.as_str() {
+        "running" => job.progress.label(),
         "queued" => "En cola",
         "paused" => "Pausada",
         "canceled" => "Cancelada",
-        "done" => "Completa",
+        "done" => "Descargado",
         "error" => "Error",
-        _ => s,
+        s => s,
+    };
+    match job.state.as_str() {
+        "done" => format!("100 % · {label}"),
+        "running" | "paused" => {
+            format!(
+                "{:.0} % · {label}",
+                job.progress.ratio().unwrap_or_default() * 100.
+            )
+        }
+        _ => label.to_owned(),
     }
 }
 fn job_actions(a: &mut App, ui: &mut Ui, j: &Download, wide: bool) {

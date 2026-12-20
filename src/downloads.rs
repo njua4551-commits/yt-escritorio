@@ -467,7 +467,8 @@ async fn transfer(
     cmd.args(["--newline","--progress","--continue","--no-overwrites","--restrict-filenames","--trim-filenames","150","--paths"]).arg(folder)
         .arg("--paths").arg(format!("temp:{}",folder.join(".yt-parciales").join(j.id.to_string()).display()))
         .arg("-o").arg(format!("%(title).95B [%(id)s]-{}.%(ext)s",j.id))
-        .args(["--progress-template",r#"download:P {"bytes":%(progress.downloaded_bytes)j,"total":%(progress.total_bytes)j,"estimate":%(progress.total_bytes_estimate)j,"speed":%(progress.speed)j,"eta":%(progress.eta)j}"#,
+        // Missing fields otherwise render as bare NA, invalidating the entire JSON line.
+        .args(["--output-na-placeholder","null","--progress-template",r#"download:P {"bytes":%(progress.downloaded_bytes)j,"total":%(progress.total_bytes)j,"estimate":%(progress.total_bytes_estimate)j,"speed":%(progress.speed)j,"eta":%(progress.eta)j}"#,
             "--print","after_move:F %(filepath)j","--no-simulate"]);
     if ["M4A", "MP3"].contains(&j.preset.as_str()) {
         cmd.args(["-x", "--audio-format", &j.preset.to_lowercase()]);
