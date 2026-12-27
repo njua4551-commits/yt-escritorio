@@ -49,6 +49,7 @@ pub struct Watching {
     pub start: f64,
     pub resume_paused: bool,
     pub resume_volume: f64,
+    pub unmute_volume: f64,
     pub retried: bool,
     pub started: bool,
     pub finished: bool,
@@ -78,6 +79,7 @@ impl Watching {
             start,
             resume_paused: false,
             resume_volume: 100.,
+            unmute_volume: 100.,
             quality: s.quality,
             caption: if s.captions {
                 s.caption_lang.clone()

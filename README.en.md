@@ -33,7 +33,8 @@ Download the **ZIP** for Linux (x86-64 or ARM64) or Windows (x86-64) from [Relea
 - **Seek preview:** hover over the timeline or drag to see the timestamp and thumbnails when YouTube provides them. Release to jump to that point. In fullscreen, the cursor hides with the controls.
 - **Channels:** click a name or avatar in search results, comments or replies to open the channel when YouTube provides a link.
 - **Shorts:** Home and Subscriptions show Shorts in a row of vertical thumbnails. Use the arrows to browse more or select one to open the Shorts player.
-- **Keyboard:** `K` or Space plays/pauses, `M` mutes, `F` toggles fullscreen and `Alt`+Left goes back. Navigate Shorts with the wheel, arrows or a vertical swipe.
+- **Keyboard:** `K` or Space plays/pauses, `M` mutes or restores the previous volume, `↑`/`↓` adjust volume in steps of 5, `F` toggles fullscreen and `Alt`+Left goes back. In Shorts the vertical arrows change videos.
+- **Navigation:** `J`/`L` skip back or forward 10 seconds, `←`/`→` skip 5 seconds and `0`–`9` jump to 0–90% of the video. Use `Ctrl`+`←`/`→` to change chapters or hover over the timeline to see the chapter title.
 
 ## Measured performance
 

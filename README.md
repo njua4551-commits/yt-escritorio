@@ -33,7 +33,8 @@ Descargá de [Releases](https://github.com/njua4551-commits/yt-escritorio/releas
 - **Vista previa:** pasá el cursor por la barra de tiempo o arrastrá para ver el minuto y, si YouTube las ofrece, las miniaturas. Soltá para saltar al punto elegido. En pantalla completa el cursor se oculta junto con los controles.
 - **Canales:** abrí un canal desde su foto o nombre en la búsqueda, los comentarios y las respuestas cuando YouTube incluya el enlace.
 - **Shorts:** en Inicio y Suscripciones aparecen en una fila de miniaturas verticales. Usá las flechas para ver más o elegí uno para abrir el reproductor de Shorts.
-- **Teclado:** `K` o espacio reproduce/pausa, `M` silencia, `F` cambia pantalla completa y `Alt`+`←` vuelve. En Shorts usá la rueda, las flechas o un gesto vertical.
+- **Teclado:** `K` o espacio reproduce/pausa, `M` silencia o recupera el volumen anterior, `↑`/`↓` ajustan el volumen de 5 en 5, `F` cambia pantalla completa y `Alt`+`←` vuelve. En Shorts las flechas verticales cambian de video.
+- **Navegación:** `J`/`L` retroceden o avanzan 10 segundos, `←`/`→` saltan 5 segundos y `0`–`9` van al 0–90 % del video. Usá `Ctrl`+`←`/`→` para cambiar de capítulo o pasá el puntero por la barra para ver su título.
 
 ## Compilar escritorio
 

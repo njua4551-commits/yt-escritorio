@@ -192,25 +192,11 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
             return;
         }
     }
-    if !ui.ctx().wants_keyboard_input() && matches!(a.dialog, Dialog::None) {
-        for (key, action) in [
-            (Key::Space, 0),
-            (Key::K, 0),
-            (Key::ArrowLeft, 1),
-            (Key::ArrowRight, 2),
-            (Key::M, 3),
-            (Key::F, 4),
-        ] {
-            if ui.input(|i| !i.modifiers.any() && i.key_pressed(key)) {
-                match action {
-                    0 => a.control(|p| p.toggle()),
-                    1 => a.control(|p| p.seek(p.pos - 5.)),
-                    2 => a.control(|p| p.seek(p.pos + 5.)),
-                    3 => a.control(|p| p.volume(if p.volume > 0. { 0. } else { 100. })),
-                    _ => a.fullscreen(),
-                }
-            }
-        }
+    if !ui.ctx().wants_keyboard_input()
+        && matches!(a.dialog, Dialog::None)
+        && !Popup::is_any_open(ui.ctx())
+    {
+        shortcuts(a, ui, short);
     }
     let mut preview = None;
     if controls {
@@ -257,11 +243,15 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
                         } else {
                             ic::SPEAKER_HIGH
                         },
-                        "Silenciar (M)",
+                        if volume > 0. {
+                            "Silenciar (M)"
+                        } else {
+                            "Activar sonido (M)"
+                        },
                     )
                     .clicked()
                 {
-                    a.control(|p| p.volume(if volume > 0. { 0. } else { 100. }));
+                    toggle_sound(a);
                 }
                 if size.x >= 590. {
                     let mut vol = volume;
@@ -416,9 +406,18 @@ fn seek(a: &mut App, ui: &mut Ui, player: Rect) -> Option<Rect> {
                 .min((bottom - bounds.top() - 30.).min(120.) / tile.y);
             (scale * tile.y > 28.).then_some((sheet.id, uv, tile * scale))
         });
-    let size = frame.map_or(vec2(82., 28.), |(_, _, v)| {
+    let mut size = frame.map_or(vec2(82., 28.), |(_, _, v)| {
         vec2((v.x + 4.).max(82.), v.y + 30.)
     });
+    let mut label = clock(t);
+    if let Some(media) = a.watch.as_ref()?.media.as_ref()
+        && let Some((_, title)) = media.chapters.iter().rev().find(|(start, _)| *start <= t)
+        && !title.is_empty()
+    {
+        size.x = size.x.max(bounds.width().min(260.));
+        label.push_str(" · ");
+        label.push_str(title);
+    }
     let left =
         (pointer - size.x * 0.5).clamp(bounds.left(), (bounds.right() - size.x).max(bounds.left()));
     let area = Rect::from_min_size(pos2(left, bottom - size.y), size);
@@ -434,14 +433,118 @@ fn seek(a: &mut App, ui: &mut Ui, player: Rect) -> Option<Rect> {
         let image = Rect::from_center_size(area.center_top() + vec2(0., 2. + size.y / 2.), size);
         painter.image(id, image, uv, Color32::WHITE);
     }
-    painter.text(
-        area.center_bottom() - vec2(0., 14.),
-        Align2::CENTER_CENTER,
-        clock(t),
-        FontId::proportional(15.),
+    let mut job =
+        text::LayoutJob::simple_singleline(label, FontId::proportional(15.), Color32::WHITE);
+    job.wrap = text::TextWrapping::truncate_at_width(size.x - 10.);
+    let line = painter.layout_job(job);
+    painter.galley(
+        area.center_bottom() - vec2(line.size().x / 2., 14. + line.size().y / 2.),
+        line,
         Color32::WHITE,
     );
     Some(area)
+}
+fn toggle_sound(a: &mut App) {
+    let (Some(w), Some(p)) = (&mut a.watch, &a.player) else {
+        return;
+    };
+    let next = if p.volume > 0. {
+        w.unmute_volume = p.volume;
+        0.
+    } else {
+        w.unmute_volume
+    };
+    a.control(|p| p.volume(next));
+}
+
+fn chapter_target(chapters: &[(f64, String)], pos: f64, forward: bool) -> Option<f64> {
+    let index = chapters.partition_point(|(start, _)| *start <= pos);
+    let target = if forward {
+        index
+    } else {
+        index.saturating_sub(2)
+    };
+    chapters.get(target).map(|c| c.0)
+}
+
+#[test]
+fn chapter_keys_respect_boundaries() {
+    let chapters = [
+        (0., "Inicio".into()),
+        (20., "Medio".into()),
+        (60., "Final".into()),
+    ];
+    assert_eq!(chapter_target(&chapters, 19., true), Some(20.));
+    assert_eq!(chapter_target(&chapters, 20., true), Some(60.));
+    assert_eq!(chapter_target(&chapters, 60., false), Some(20.));
+    assert_eq!(chapter_target(&chapters, 63., true), None);
+    assert_eq!(chapter_target(&[], 3., false), None);
+}
+
+fn shortcuts(a: &mut App, ui: &Ui, short: bool) {
+    use Key::*;
+    let (Some(w), Some(p)) = (&mut a.watch, &a.player) else {
+        return;
+    };
+    let Some((key, mods)) = ui.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                repeat,
+                ..
+            } if !repeat || matches!(key, ArrowUp | ArrowDown | ArrowLeft | ArrowRight | J | L) => {
+                Some((*key, *modifiers))
+            }
+            _ => None,
+        })
+    }) else {
+        return;
+    };
+    let seekable = !w.card.live && p.duration > 0.;
+    if mods.any() {
+        if mods.ctrl
+            && !mods.alt
+            && !mods.shift
+            && seekable
+            && matches!(key, ArrowLeft | ArrowRight)
+            && let Some(m) = &w.media
+            && let Some(t) = chapter_target(&m.chapters, p.pos, key == ArrowRight)
+        {
+            w.hover = Instant::now();
+            a.control(|p| p.seek(t));
+        }
+        return;
+    }
+    const DIGITS: [Key; 10] = [Num0, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9];
+    match key {
+        Space | K => a.control(|p| p.toggle()),
+        M => toggle_sound(a),
+        F => a.fullscreen(),
+        ArrowUp | ArrowDown if !short => a.control(|p| {
+            p.volume((p.volume + if key == ArrowUp { 5. } else { -5. }).clamp(0., 100.))
+        }),
+        ArrowLeft | ArrowRight | J | L if seekable => {
+            let delta = match key {
+                ArrowLeft => -5.,
+                ArrowRight => 5.,
+                J => -10.,
+                _ => 10.,
+            };
+            a.control(|p| p.seek_by(delta));
+        }
+        _ if seekable => {
+            let Some(n) = DIGITS.iter().position(|k| *k == key) else {
+                return;
+            };
+            a.control(|p| p.seek(p.duration * n as f64 / 10.));
+        }
+        _ => return,
+    }
+    if let Some(w) = &mut a.watch {
+        w.hover = Instant::now();
+    }
 }
 fn captions(a: &mut App, ui: &mut Ui) {
     let Some(w) = &a.watch else { return };

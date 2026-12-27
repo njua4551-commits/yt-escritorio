@@ -416,7 +416,6 @@ impl Player {
     pub fn seek(&self, pos: f64) -> Result<()> {
         self.cmd(&["seek", &pos.max(0.).to_string(), "absolute+exact"])
     }
-    #[cfg(any(target_os = "linux", windows))]
     pub fn seek_by(&self, seconds: f64) -> Result<()> {
         // Use mpv's clock, not the last UI sample (up to a second old in music mode).
         self.cmd(&["seek", &seconds.to_string(), "relative+exact"])
