@@ -724,10 +724,16 @@ fn rows(a: &mut App, ui: &mut Ui) {
         }
     }
 }
-fn progress(h: &[History], id: &str) -> f32 {
+pub(super) fn progress(h: &[History], id: &str) -> f32 {
     h.iter()
         .find(|x| x.card.id == id && x.duration > 0.)
-        .map_or(0., |v| (v.pos / v.duration) as f32)
+        .map_or(0., |v| {
+            if v.pos > 0. && v.pos >= v.duration - 2. {
+                1.
+            } else {
+                (v.pos / v.duration) as f32
+            }
+        })
 }
 fn filters(a: &mut App, ui: &mut Ui) {
     let old = a.filters.clone();

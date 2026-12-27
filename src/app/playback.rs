@@ -33,6 +33,42 @@ impl App {
         self.resolve(false);
         self.watch_info();
         let serial = self.serial;
+        if self.settings.estimate_dislikes
+            && self
+                .watch
+                .as_ref()
+                .is_some_and(|w| !w.card.members_only && w.card.public_video_link(0.).is_some())
+        {
+            let id = id.clone();
+            self.task(
+                async move {
+                    let v = reqwest::Client::new()
+                        .get("https://returnyoutubedislikeapi.com/votes")
+                        .header(
+                            "User-Agent",
+                            concat!("YT-Escritorio/", env!("CARGO_PKG_VERSION")),
+                        )
+                        .header("Accept", "application/json")
+                        .query(&[("videoId", &id)])
+                        .timeout(Duration::from_secs(6))
+                        .send()
+                        .await?
+                        .error_for_status()?
+                        .json::<serde_json::Value>()
+                        .await?;
+                    Ok(v["dislikes"]
+                        .as_u64()
+                        .filter(|_| v["id"] == id && v["deleted"] != true))
+                },
+                move |a, r| {
+                    if a.serial == serial
+                        && let Some(w) = &mut a.watch
+                    {
+                        w.dislikes = r.ok().flatten();
+                    }
+                },
+            );
+        }
         if self.settings.sponsor {
             let (http, cats) = (self.api.http.clone(), self.settings.categories.clone());
             self.task(
@@ -211,9 +247,11 @@ impl App {
         if clock_reset {
             w.progress.reset_clock();
         }
-        if p.forbidden && w.file.is_none() && !w.retried {
+        if (p.forbidden || (w.card.live && p.error.is_some())) && w.file.is_none() && !w.retried {
             w.retried = true;
-            w.start = p.pos;
+            w.start = if w.card.live { 0. } else { p.pos };
+            w.resume_volume = p.volume;
+            w.resume_paused = p.paused;
             self.sync_position(Checkpoint::PausedOrLeaving);
             self.player = None;
             self.resolve(true);
@@ -335,6 +373,23 @@ impl App {
             if track(previous) != track(&self.settings.audio_language) {
                 self.reload_stream();
             }
+        }
+    }
+    pub fn return_to_live(&mut self) {
+        if let Some(w) = &mut self.watch
+            && w.card.live
+            && w.file.is_none()
+        {
+            if let Some(p) = &self.player {
+                w.resume_volume = p.volume;
+            }
+            w.start = 0.;
+            w.resume_paused = false;
+            w.retried = false;
+            w.finished = false;
+            w.progress.reset_clock();
+            self.player = None;
+            self.resolve(true);
         }
     }
     fn reload_stream(&mut self) {

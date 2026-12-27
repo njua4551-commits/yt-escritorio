@@ -134,8 +134,12 @@ pub fn thumb(
                 },
             );
         }
-        if progress > 0. {
-            let bar = Rect::from_min_max(pos2(r.left(), r.bottom() - 4.), r.right_bottom());
+        let progress = progress.max(c.resume.fraction(&c.duration));
+        if progress > 0. && !c.live {
+            let bar = Rect::from_min_max(
+                pos2(r.left() + 3., r.bottom() - 4.),
+                r.right_bottom() - vec2(3., 0.),
+            );
             ui.painter().rect_filled(bar, 1, Color32::from_gray(105));
             ui.painter().rect_filled(
                 Rect::from_min_size(bar.min, vec2(bar.width() * progress.clamp(0., 1.), 4.)),
@@ -195,17 +199,30 @@ pub fn card(ui: &mut Ui, images: &mut Images, c: &Card, w: f32, progress: f32, l
             if !c.channel.is_empty() {
                 ui.add(Label::new(RichText::new(&c.channel).color(muted(ui)).size(13.)).truncate());
             }
-            let meta = [c.views.as_str(), c.date.as_str()]
-                .into_iter()
-                .filter(|x| !x.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
-            if !meta.is_empty() {
-                ui.add(Label::new(RichText::new(meta).color(muted(ui)).size(13.)).truncate());
-            }
+            metadata(ui, c);
         });
     });
     click
+}
+fn metadata(ui: &mut Ui, c: &Card) {
+    let views = c
+        .views
+        .split_once(" visualizaci")
+        .map_or(c.views.as_str(), |(count, _)| count);
+    let views = if views.is_empty() {
+        String::new()
+    } else {
+        format!("{} {views}", if c.live { ic::EYE } else { ic::PLAY })
+    };
+    let meta = [views.as_str(), c.date.as_str()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("  ·  ");
+    if !meta.is_empty() {
+        ui.add(Label::new(RichText::new(&meta).color(muted(ui)).size(12.)).truncate())
+            .on_hover_text(meta);
+    }
 }
 pub fn row(
     ui: &mut Ui,
@@ -249,14 +266,7 @@ pub fn row(
             } else if !c.channel.is_empty() {
                 small(ui, &c.channel);
             }
-            small(
-                ui,
-                &[c.views.as_str(), c.date.as_str()]
-                    .into_iter()
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · "),
-            );
+            metadata(ui, c);
         });
     });
     click

@@ -233,6 +233,10 @@ fn playback(ui: &mut Ui, s: &mut Settings, narrow: bool) {
                 ui.selectable_value(&mut s.sub_color, hex.into(), name);
             }
         });
+    ui.checkbox(&mut s.estimate_dislikes, "Mostrar «No me gusta» estimados")
+        .on_hover_text(
+            "Al abrir un video se consulta su ID en Return YouTube Dislike sin enviar tu cuenta.",
+        );
     ui.checkbox(&mut s.sponsor, "Saltar segmentos de SponsorBlock");
     if s.sponsor {
         ui.horizontal_wrapped(|ui| {

@@ -273,7 +273,7 @@ impl Player {
             &v.url,
             a.map(|f| f.url.as_str()),
             sub.map(String::as_str),
-            start,
+            (!m.card.live).then_some(start),
             s,
         )
     }
@@ -328,8 +328,7 @@ impl Player {
         if !seekable && !m.card.live && self.pos > 0. {
             return Ok(false);
         }
-        // Non-seekable live streams reopen at the live edge. Other streams resume
-        // at their current position on the same mpv handle (volume and pause persist).
+        // Live playlists choose their own starting segment in load_stream.
         let start = if seekable { self.pos } else { 0. };
         self.load_stream(m, height, start, s, caption)?;
         self.switching = true;
@@ -339,14 +338,14 @@ impl Player {
         self.adaptive = None;
         self.active_height = 0;
         self.duration = 0.;
-        self.load(path, None, None, start, s)
+        self.load(path, None, None, Some(start), s)
     }
     fn load(
         &mut self,
         url: &str,
         audio: Option<&str>,
         sub: Option<&str>,
-        start: f64,
+        start: Option<f64>,
         s: &Settings,
     ) -> Result<()> {
         self.error = None;
@@ -354,20 +353,28 @@ impl Player {
         self.switching = false;
         self.ended = false;
         self.forbidden = false;
-        self.pos = start;
+        self.pos = start.unwrap_or_default();
         self.speed(s.speed)?;
         self.style(s)?;
-        let mut options = format!("start={:.3}", start.max(0.));
+        // Seeking to zero on a sliding HLS playlist can land at the oldest segment.
+        let mut options = Vec::new();
+        if let Some(start) = start {
+            options.push(format!("start={:.3}", start.max(0.)));
+        }
         if let Some(audio) = audio {
             // File-local, so the chosen audio starts with the video and cannot carry
             // over to the next one. mpv's %byte-count% quoting keeps the URL intact.
-            options.push_str(&format!(",audio-files-append=%{}%{audio}", audio.len()));
+            options.push(format!("audio-files-append=%{}%{audio}", audio.len()));
         }
         if let Some(sub) = sub {
             // mpv treats a missing external subtitle as optional, even on a quality switch.
-            options.push_str(&format!(",sid=auto,sub-files-append=%{}%{sub}", sub.len()));
+            options.push(format!("sid=auto,sub-files-append=%{}%{sub}", sub.len()));
         }
-        self.cmd(&["loadfile", url, "replace", "-1", &options])
+        if options.is_empty() {
+            self.cmd(&["loadfile", url, "replace"])
+        } else {
+            self.cmd(&["loadfile", url, "replace", "-1", &options.join(",")])
+        }
     }
     pub fn caption(&self, url: Option<&str>) -> Result<()> {
         if let Some(u) = url {

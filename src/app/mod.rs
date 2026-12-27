@@ -38,6 +38,7 @@ pub struct Thread {
 pub struct Watching {
     pub card: Card,
     pub info: WatchInfo,
+    pub dislikes: Option<u64>,
     rating_revision: u64,
     pub rating_pending: Option<(Rating, Instant)>,
     pub comment_vote: Option<(String, Instant)>,
@@ -86,6 +87,7 @@ impl Watching {
             file,
             info: Default::default(),
             rating_revision: 0,
+            dislikes: None,
             rating_pending: None,
             comment_vote: None,
             media: None,

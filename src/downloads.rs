@@ -293,7 +293,7 @@ async fn run(
             j,
             folder,
             &url,
-            size,
+            &info,
             false,
             &mut stop,
             &mut notify,
@@ -313,7 +313,7 @@ async fn run(
         j,
         temp.path(),
         &url,
-        required / 2,
+        &info,
         true,
         &mut stop,
         &mut notify,
@@ -376,7 +376,7 @@ async fn run(
                 j,
                 &source,
                 &url,
-                size,
+                &info,
                 false,
                 &mut stop,
                 &mut notify,
@@ -397,6 +397,7 @@ async fn run(
                 .with_extension(ext);
             notify(Progress {
                 phase: "Recortando".into(),
+                fraction: Some(0.99),
                 ..Default::default()
             })?;
             let mut ff = tool("ffmpeg");
@@ -453,22 +454,109 @@ fn tool(name: &str) -> tokio::process::Command {
         crate::resources::sidecar_resource(&exe).unwrap_or_else(|| exe.into()),
     )
 }
+// yt-dlp restarts its counter for each track. Count each format only once,
+// including repeated "finished" events and resumed downloads.
+struct TransferProgress {
+    parts: Vec<(String, u64, u64)>,
+    last: f32,
+}
+impl TransferProgress {
+    fn new(info: &Value) -> Self {
+        let parts = info["requested_formats"]
+            .as_array()
+            .map(Vec::as_slice)
+            .filter(|a| !a.is_empty())
+            .unwrap_or_else(|| std::slice::from_ref(info))
+            .iter()
+            .map(|v| {
+                let size = v["filesize"]
+                    .as_u64()
+                    .or(v["filesize_approx"].as_u64())
+                    .unwrap_or_else(|| {
+                        (info["duration"].as_f64().unwrap_or_default()
+                            * v["tbr"].as_f64().unwrap_or_default()
+                            * 125.) as u64
+                    });
+                (
+                    v["format_id"].as_str().unwrap_or_default().to_owned(),
+                    0,
+                    size,
+                )
+            })
+            .collect();
+        Self { parts, last: 0. }
+    }
+    fn update(&mut self, v: &Value, original: bool) -> Progress {
+        let id = v["id"].as_str().unwrap_or_default();
+        let index = self
+            .parts
+            .iter()
+            .position(|(key, _, _)| key == id)
+            .unwrap_or_else(|| {
+                self.parts
+                    .iter()
+                    .position(|(_, n, t)| *t == 0 || n < t)
+                    .unwrap_or(0)
+            });
+        let (key, n, total) = &mut self.parts[index];
+        if key != id {
+            *key = id.to_owned();
+        }
+        *n = (*n).max(v["bytes"].as_u64().unwrap_or_default());
+        let finished = v["status"] == "finished";
+        if finished && *n > 0 {
+            *total = *n;
+        } else if let Some(size) = v["total"].as_u64().or(v["estimate"].as_u64()) {
+            *total = size;
+        }
+        let bytes = self.parts.iter().map(|p| p.1).sum();
+        let total = if self.parts.iter().any(|p| p.2 == 0) {
+            0
+        } else {
+            self.parts.iter().map(|p| p.2.max(p.1)).sum()
+        };
+        let mut p = Progress {
+            bytes,
+            total,
+            speed: v["speed"].as_f64().unwrap_or_default(),
+            eta: v["eta"].as_f64().unwrap_or_default(),
+            ..Default::default()
+        };
+        if let Some(r) = p.ratio() {
+            self.last = self.last.max(r);
+            p.fraction = Some(self.last);
+        }
+        p.phase = if finished && index + 1 == self.parts.len() {
+            "Procesando"
+        } else if original {
+            "Bajando original"
+        } else {
+            "Descargando"
+        }
+        .into();
+        if self.parts.len() > 1 && p.speed > 0. && total > bytes {
+            p.eta = (total - bytes) as f64 / p.speed;
+        }
+        p
+    }
+}
 #[allow(clippy::too_many_arguments)]
 async fn transfer(
     mut cmd: tokio::process::Command,
     j: &Download,
     folder: &Path,
     url: &str,
-    size: u64,
+    info: &Value,
     section: bool,
     stop: &mut oneshot::Receiver<()>,
     notify: &mut impl Fn(Progress) -> Result<()>,
 ) -> Result<String> {
+    let mut progress = TransferProgress::new(info);
     cmd.args(["--newline","--progress","--continue","--no-overwrites","--restrict-filenames","--trim-filenames","150","--paths"]).arg(folder)
         .arg("--paths").arg(format!("temp:{}",folder.join(".yt-parciales").join(j.id.to_string()).display()))
         .arg("-o").arg(format!("%(title).95B [%(id)s]-{}.%(ext)s",j.id))
         // Missing fields otherwise render as bare NA, invalidating the entire JSON line.
-        .args(["--output-na-placeholder","null","--progress-template",r#"download:P {"bytes":%(progress.downloaded_bytes)j,"total":%(progress.total_bytes)j,"estimate":%(progress.total_bytes_estimate)j,"speed":%(progress.speed)j,"eta":%(progress.eta)j}"#,
+        .args(["--output-na-placeholder","null","--progress-template",r#"download:P {"id":%(info.format_id)j,"status":%(progress.status)j,"bytes":%(progress.downloaded_bytes)j,"total":%(progress.total_bytes)j,"estimate":%(progress.total_bytes_estimate)j,"speed":%(progress.speed)j,"eta":%(progress.eta)j}"#,
             "--print","after_move:F %(filepath)j","--no-simulate"]);
     if ["M4A", "MP3"].contains(&j.preset.as_str()) {
         cmd.args(["-x", "--audio-format", &j.preset.to_lowercase()]);
@@ -506,10 +594,8 @@ async fn transfer(
             },None=>stderr=false},
             line=lines.next_line(),if stdout=>match line?{Some(s)=>{
                 if let Some(v)=s.strip_prefix("F "){file=serde_json::from_str::<String>(v).ok();}
-                if let Some(v)=s.strip_prefix("P ") && let Ok(v)=serde_json::from_str::<Value>(v){
-                    let mut progress=Progress{bytes:v["bytes"].as_u64().unwrap_or(0),total:v["total"].as_u64().or(v["estimate"].as_u64()).unwrap_or(size),speed:v["speed"].as_f64().unwrap_or(0.),eta:v["eta"].as_f64().unwrap_or(0.),..Default::default()};
-                    progress.phase=if section || progress.bytes>=progress.total && progress.total>0 {"Procesando"} else if j.start.is_some() {"Bajando original"} else {"Descargando"}.into();
-                    notify(progress)?;
+                if !section && let Some(v)=s.strip_prefix("P ") && let Ok(v)=serde_json::from_str::<Value>(v){
+                    notify(progress.update(&v,j.start.is_some()))?;
                 }
             },None=>stdout=false}
         }
@@ -556,6 +642,36 @@ fn last_error(b: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unknown_total_does_not_show_a_false_99_percent() {
+        let mut t = TransferProgress::new(&serde_json::json!({"format_id":"v"}));
+        let p = t.update(
+            &serde_json::json!({"id":"v","bytes":4096,"total":null}),
+            false,
+        );
+        assert_eq!(p.ratio(), None);
+    }
+    #[test]
+    fn audio_continues_video_percentage() {
+        use serde_json::json;
+        let mut t = TransferProgress::new(
+            &json!({"requested_formats":[{"format_id":"v","filesize":800},{"format_id":"a","filesize":200}]}),
+        );
+        for _ in 0..2 {
+            let p = t.update(&json!({"id":"v","bytes":800,"status":"finished"}), false);
+            assert_eq!(p.ratio(), Some(0.8));
+            assert_eq!(p.label(), "Descargando");
+        }
+        assert_eq!(
+            t.update(&json!({"id":"a","bytes":100}), false).ratio(),
+            Some(0.9)
+        );
+        assert_eq!(
+            t.update(&json!({"id":"a","bytes":200,"status":"finished"}), false)
+                .ratio(),
+            Some(0.99)
+        );
+    }
     #[test]
     fn clip_times_and_legacy_progress() {
         assert_eq!(clip_time(" 1:02:03 "), Some(3723.));

@@ -192,7 +192,13 @@ fn card(k: &str, v: &V) -> Option<Card> {
             c.date = text(&v["publishedTimeText"]);
             c.live = nodes(&v["badges"], "style")
                 .iter()
-                .any(|v| v.as_str() == Some("BADGE_STYLE_TYPE_LIVE_NOW"));
+                .any(|v| v.as_str() == Some("BADGE_STYLE_TYPE_LIVE_NOW"))
+                || nodes(
+                    &v["thumbnailOverlays"],
+                    "thumbnailOverlayTimeStatusRenderer",
+                )
+                .iter()
+                .any(|b| b["style"] == "LIVE");
             c.members_only = matches!(c.kind, Kind::Video | Kind::Short)
                 && nodes(&v["badges"], "metadataBadgeRenderer")
                     .into_iter()
@@ -260,12 +266,16 @@ fn card(k: &str, v: &V) -> Option<Card> {
                     .into_iter()
                     .chain(badges.iter().copied())
                     .any(members_badge));
+            c.live = badges.iter().any(|b| {
+                b["badgeStyle"]
+                    .as_str()
+                    .is_some_and(|s| s.split('_').any(|part| part == "LIVE"))
+            });
             let badge = badges
                 .into_iter()
                 .find(|b| !members_badge(b))
                 .unwrap_or(&V::Null);
             c.duration = text(&badge["text"]);
-            c.live = badge["badgeStyle"].as_str().unwrap_or("").contains("LIVE");
         }
         _ => return None,
     }
@@ -488,6 +498,11 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn live_overlay_without_channel_badges() {
+        let v = serde_json::json!({"videoId":"aaaaaaaaaaa","title":{"simpleText":"Radio"},"thumbnailOverlays":[{"thumbnailOverlayTimeStatusRenderer":{"style":"LIVE"}}]});
+        assert!(card("videoRenderer", &v).unwrap().live);
+    }
     #[test]
     fn shorts_use_the_cards_own_destination_not_its_title_or_menu() {
         let id = "jNQXAC9IVRw";

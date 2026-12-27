@@ -5,6 +5,7 @@ pub(super) struct Bar<'a> {
     pub channel: &'a Channel,
     pub info: &'a WatchInfo,
     pub likes: &'a str,
+    pub dislikes: &'a str,
     pub offline: bool,
     pub pending: Option<(Rating, Instant)>,
 }
@@ -38,10 +39,23 @@ impl Bar<'_> {
         } else {
             likes
         };
+        let extra = if self.dislikes.is_empty() || width < 360. {
+            0.
+        } else {
+            6. + ui
+                .painter()
+                .layout_no_wrap(
+                    self.dislikes.to_owned(),
+                    FontId::proportional(14.),
+                    ui.visuals().text_color(),
+                )
+                .size()
+                .x
+        };
         let vote_width = if self.offline {
             0.
         } else {
-            110. + if likes.is_empty() { 0. } else { label_width }
+            110. + extra + if likes.is_empty() { 0. } else { label_width }
         };
         let share = !self.card.id.starts_with("local-");
         let actions = vote_width + if share { 48. } else { 0. } + 40.;
@@ -254,7 +268,7 @@ impl Bar<'_> {
             let down = vote_button(
                 ui,
                 false,
-                "",
+                if likes.is_empty() { "" } else { self.dislikes },
                 active == Some(Rating::Dislike),
                 saving(Rating::Dislike),
                 true,

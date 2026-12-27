@@ -93,8 +93,14 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
             let ui = &mut overlay;
             ui.visuals_mut().override_text_color = Some(Color32::WHITE);
             if w.finished && err.is_empty() {
-                ui.label("El video terminó");
-                if pill(ui, "Volver a reproducir", false).clicked() {
+                ui.label(if w.card.live {
+                    "Terminó la transmisión"
+                } else {
+                    "El video terminó"
+                });
+                if w.card.live {
+                    retry = pill(ui, "Reconectar", false).clicked();
+                } else if pill(ui, "Volver a reproducir", false).clicked() {
                     w.start = 0.;
                     w.started = false;
                     w.finished = false;
@@ -103,6 +109,12 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
                 ui.spinner();
                 ui.label(if offline {
                     "Abriendo archivo…"
+                } else if w.card.live {
+                    if w.retried {
+                        "Reconectando al directo…"
+                    } else {
+                        "Conectando al directo…"
+                    }
                 } else if a.settings.music {
                     "Preparando el audio…"
                 } else {
@@ -119,7 +131,11 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
                 w.error.clear();
                 w.started = false;
             } else {
-                a.resolve(true);
+                if w.card.live {
+                    a.return_to_live();
+                } else {
+                    a.resolve(true);
+                }
             }
         }
         return;
@@ -212,7 +228,15 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
             let ui = &mut overlay;
             ui.visuals_mut().override_text_color = Some(Color32::WHITE);
             ui.spacing_mut().item_spacing = vec2(3., 1.);
-            preview = seek(a, ui, r);
+            let live = a
+                .watch
+                .as_ref()
+                .is_some_and(|w| w.card.live && w.file.is_none());
+            if live {
+                ui.add_space(18.);
+            } else {
+                preview = seek(a, ui, r);
+            }
             ui.horizontal(|ui| {
                 let Some(p) = &a.player else { return };
                 let (paused, volume, now, total) = (p.paused, p.volume, p.pos, p.duration);
@@ -250,8 +274,23 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
                         a.control(|p| p.volume(vol));
                     }
                 }
-                if a.watch.as_ref().is_some_and(|w| w.card.live) {
-                    ui.colored_label(Color32::LIGHT_RED, "● EN VIVO");
+                if live {
+                    let text = if paused { "Volver al vivo" } else { "EN VIVO" };
+                    if ui
+                        .button(
+                            RichText::new(text)
+                                .color(if paused {
+                                    Color32::WHITE
+                                } else {
+                                    Color32::LIGHT_RED
+                                })
+                                .strong(),
+                        )
+                        .on_hover_text("Reconectar al punto actual de la transmisión")
+                        .clicked()
+                    {
+                        a.return_to_live();
+                    }
                 } else if size.x >= 310. {
                     ui.label(RichText::new(format!("{} / {}", clock(now), clock(total))).size(12.));
                 }
@@ -547,6 +586,11 @@ fn vote_button(
             "No me gusta · YouTube no publica este contador",
         ),
     };
+    let action = if !up && !label.is_empty() {
+        "No me gusta · Estimación de Return YouTube Dislike"
+    } else {
+        action
+    };
     let fg = if selected && !joined {
         ui.visuals().panel_fill
     } else {
@@ -556,7 +600,14 @@ fn vote_button(
         .painter()
         .layout_no_wrap(label.to_owned(), FontId::proportional(14.), fg);
     let size = if joined {
-        vec2(if up { galley.size().x + 54. } else { 48. }, 40.)
+        vec2(
+            if up || !label.is_empty() {
+                galley.size().x + 54.
+            } else {
+                48.
+            },
+            40.,
+        )
     } else if label.is_empty() {
         vec2(34., 34.)
     } else {
@@ -708,6 +759,17 @@ fn details(a: &mut App, ui: &mut Ui) {
         &w.info_error
     };
     let pending = w.rating_pending;
+    let dislikes = w
+        .dislikes
+        .filter(|_| a.settings.estimate_dislikes)
+        .map(|n| {
+            let mut digits = n.to_string();
+            for i in (1..digits.len()).rev().skip(2).step_by(3) {
+                digits.insert(i, '\u{202f}');
+            }
+            digits
+        })
+        .unwrap_or_default();
     if !error.is_empty() {
         small(ui, error);
         if ui.link("Volver a cargar información").clicked() {
@@ -720,6 +782,7 @@ fn details(a: &mut App, ui: &mut Ui) {
         channel: &channel,
         info: &info,
         likes: &likes,
+        dislikes: &dislikes,
         offline,
         pending,
     }
@@ -820,7 +883,14 @@ fn related(a: &mut App, ui: &mut Ui) {
     ui.add_space(6.);
     let width = (ui.available_width() * 0.44).clamp(118., 174.);
     for c in items {
-        if row(ui, &mut a.images, &c, width, 0., &a.settings.lang) {
+        if row(
+            ui,
+            &mut a.images,
+            &c,
+            width,
+            super::feeds::progress(&a.history, &c.id),
+            &a.settings.lang,
+        ) {
             a.open(c);
             return;
         }
