@@ -556,6 +556,7 @@ impl App {
         }
         thread.busy = true;
         thread.error.clear();
+        thread.retry = None;
         let account = self.account_revision;
         let (api, serial) = (self.api.clone(), self.serial);
         let requested = token.clone();
@@ -607,6 +608,7 @@ impl App {
                     }
                     Err(e) => {
                         t.error = e;
+                        t.retry = Some((token, append));
                         if top
                             && t.data.items.is_empty()
                             && let Ok(s) = a.db.0.query_row(

@@ -106,6 +106,33 @@ async fn public_youtube() -> Result<()> {
         !thread.items.is_empty() && !thread.next.is_empty(),
         "Hilo sin comentarios o sin continuación"
     );
+    let more = api.comments(&thread.next).await?;
+    ensure!(
+        more.items
+            .iter()
+            .any(|c| !thread.items.iter().any(|old| old.id == c.id)),
+        "La segunda página no agregó comentarios"
+    );
+    let parent = thread
+        .items
+        .iter()
+        .find(|c| !c.replies.is_empty())
+        .context("Falta un hilo con respuestas")?;
+    let replies = api.comments(&parent.replies).await?;
+    ensure!(
+        !replies.items.is_empty()
+            && replies
+                .items
+                .iter()
+                .all(|c| c.id != parent.id && !c.author.is_empty()),
+        "Respuestas faltantes"
+    );
+    println!(
+        "Comentarios: {} + {}, respuestas: {}",
+        thread.items.len(),
+        more.items.len(),
+        replies.items.len()
+    );
     println!(
         "{}: {} resultados, {} en la segunda página, {} comentarios, {} relacionados",
         watch.title,

@@ -258,6 +258,19 @@ fn card(k: &str, v: &V) -> Option<Card> {
             c.channel_id = s(&first(&rows[0], "browseEndpoint")["browseId"]);
             c.views = text(&rows[1]["metadataParts"][0]["text"]);
             c.date = text(&rows[1]["metadataParts"][1]["text"]);
+            // Channel pages can omit the byline and put both counts in row 0.
+            if c.kind == Kind::Video
+                && c.views.is_empty()
+                && c.channel_id.is_empty()
+                && c.channel
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_digit())
+                && !text(&rows[0]["metadataParts"][1]["text"]).is_empty()
+            {
+                c.views = std::mem::take(&mut c.channel);
+                c.date = text(&rows[0]["metadataParts"][1]["text"]);
+            }
             c.thumb = thumb(&v["contentImage"]);
             c.avatar = thumb(&m["image"]);
             let badges = nodes(&v["contentImage"], "thumbnailBadgeViewModel");

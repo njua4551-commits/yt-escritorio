@@ -5,6 +5,42 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Method;
 use serde_json::{Value as V, json};
 
+fn confirm_comment(v: &V) -> Result<()> {
+    check_browser_session(v)?;
+    ensure!(
+        v["id"].as_str().is_some_and(|id| !id.is_empty())
+            || first(v, "commentId")
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+            || [
+                "createCommentAction",
+                "createCommentReplyAction",
+                "createCommentReplyCommand"
+            ]
+            .iter()
+            .any(|key| first(v, key).is_object())
+            || nodes(v, "actionResult").iter().any(|r| r
+                .as_str()
+                .is_some_and(|s| s.ends_with("_SUCCEEDED") || s == "SUCCESS")),
+        "YouTube no confirmó el envío. Conservamos tu texto. Revisá el hilo antes de reenviar."
+    );
+    Ok(())
+}
+#[test]
+fn posting_requires_confirmation() {
+    assert!(confirm_comment(&json!({"responseContext":{}})).is_err());
+    assert!(
+        confirm_comment(&json!({"actions":[{"createCommentReplyAction":{"commentId":"abc"}}]}))
+            .is_ok()
+    );
+    assert!(confirm_comment(&json!({"id":"abc"})).is_ok());
+    assert!(
+        confirm_comment(
+            &json!({"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}},"id":"abc"})
+        )
+        .is_err()
+    );
+}
 impl Api {
     pub async fn record_watch(&self, paths: &Paths, id: &str, duration: f64) -> Result<()> {
         use std::{process::Stdio, time::Duration};
@@ -202,7 +238,12 @@ impl Api {
         action: Option<Action>,
         msg: &str,
     ) -> Result<()> {
-        if let Some(o) = &self.account.oauth {
+        let msg = msg.trim();
+        ensure!(
+            (1..=10000).contains(&msg.chars().count()),
+            "El comentario debe tener entre 1 y 10 000 caracteres."
+        );
+        let response = if let Some(o) = &self.account.oauth {
             if let Some(id) = parent {
                 o.call(
                     &self.http,
@@ -211,13 +252,23 @@ impl Api {
                     &[("part", "snippet")],
                     Some(json!({"snippet":{"parentId":id,"textOriginal":msg}})),
                 )
-                .await?;
+                .await?
             } else {
-                o.call(&self.http,Method::POST,"commentThreads",&[("part","snippet")],Some(json!({"snippet":{"videoId":video,"topLevelComment":{"snippet":{"textOriginal":msg}}}}))).await?;
+                o.call(&self.http,Method::POST,"commentThreads",&[("part","snippet")],Some(json!({"snippet":{"videoId":video,"topLevelComment":{"snippet":{"textOriginal":msg}}}}))).await?
             }
         } else if let Some(mut a) = action {
+            ensure!(
+                a.path
+                    == if parent.is_some() {
+                        "comment/create_comment_reply"
+                    } else {
+                        "comment/create_comment"
+                    }
+                    && a.body.is_object(),
+                "La acción de comentario caducó. Volvé a abrir el video."
+            );
             a.body["commentText"] = json!(msg);
-            self.signed(&a.path, a.body).await?;
+            self.signed(&a.path, a.body).await?
         } else if parent.is_none() {
             let mut w = vec![18, video.len() as u8];
             w.extend(video.bytes());
@@ -226,11 +277,11 @@ impl Api {
                 "comment/create_comment",
                 json!({"createCommentParams":encoded(w),"commentText":msg}),
             )
-            .await?;
+            .await?
         } else {
             bail!("YouTube no habilitó respuestas para este comentario");
-        }
-        Ok(())
+        };
+        confirm_comment(&response)
     }
     pub async fn comment_like(&self, a: Action) -> Result<()> {
         self.signed(&a.path, a.body).await?;

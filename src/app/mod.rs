@@ -34,6 +34,7 @@ pub struct Thread {
     pub data: Comments,
     pub busy: bool,
     pub error: String,
+    pub retry: Option<(String, bool)>,
 }
 pub struct Watching {
     pub card: Card,
@@ -63,6 +64,7 @@ pub struct Watching {
     pub expanded: HashSet<String>,
     pub draft: String,
     pub replying: Option<Comment>,
+    pub focus_reply: bool,
     pub posting: bool,
     pub pending_text: String,
     pub desc: bool,
@@ -106,6 +108,7 @@ impl Watching {
             expanded: Default::default(),
             draft: String::new(),
             replying: None,
+            focus_reply: false,
             posting: false,
             pending_text: String::new(),
             desc: false,

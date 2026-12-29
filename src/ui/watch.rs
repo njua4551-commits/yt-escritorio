@@ -263,6 +263,13 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
                     {
                         a.control(|p| p.volume(vol));
                     }
+                    if size.x >= 680. {
+                        ui.add_sized(
+                            [45., 20.],
+                            Label::new(RichText::new(format!("{vol:.0}%")).size(12.)).extend(),
+                        );
+                        ui.add_space(6.);
+                    }
                 }
                 if live {
                     let text = if paused { "Volver al vivo" } else { "EN VIVO" };
@@ -310,6 +317,14 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
                         && icon(ui, ic::RECTANGLE, "Modo teatro").clicked()
                     {
                         a.theatre = !a.theatre;
+                    }
+                    if size.x >= 720. && !live {
+                        ui.menu_button(format!("{}×", a.settings.speed), |ui| {
+                            ui.visuals_mut().override_text_color = None;
+                            speed_options(a, ui);
+                        })
+                        .response
+                        .on_hover_text("Velocidad (< / >)");
                     }
                     ui.menu_button(RichText::new(ic::GEAR).size(20.), |ui| {
                         ui.visuals_mut().override_text_color = None;
@@ -486,6 +501,20 @@ fn shortcuts(a: &mut App, ui: &Ui, short: bool) {
     let (Some(w), Some(p)) = (&mut a.watch, &a.player) else {
         return;
     };
+    // Use the typed symbol: < and > have their own key on Spanish keyboards.
+    if !w.card.live
+        && let Some(delta) = ui.input(|i| {
+            i.events.iter().find_map(|event| match event {
+                Event::Text(s) if s == "<" => Some(-0.25),
+                Event::Text(s) if s == ">" => Some(0.25),
+                _ => None,
+            })
+        })
+    {
+        w.hover = Instant::now();
+        set_speed(a, (a.settings.speed + delta).clamp(0.25, 2.));
+        return;
+    }
     let Some((key, mods)) = ui.input(|i| {
         i.events.iter().find_map(|e| match e {
             Event::Key {
@@ -522,6 +551,9 @@ fn shortcuts(a: &mut App, ui: &Ui, short: bool) {
         Space | K => a.control(|p| p.toggle()),
         M => toggle_sound(a),
         F => a.fullscreen(),
+        Period | Comma if seekable && p.paused && !a.settings.music => {
+            a.control(|p| p.step_frame(key == Period));
+        }
         ArrowUp | ArrowDown if !short => a.control(|p| {
             p.volume((p.volume + if key == ArrowUp { 5. } else { -5. }).clamp(0., 100.))
         }),
@@ -544,6 +576,30 @@ fn shortcuts(a: &mut App, ui: &Ui, short: bool) {
     }
     if let Some(w) = &mut a.watch {
         w.hover = Instant::now();
+    }
+}
+fn set_speed(a: &mut App, s: f64) {
+    if a.settings.speed == s {
+        return;
+    }
+    if let Some(p) = &a.player
+        && let Err(e) = p.speed(s)
+    {
+        a.message(e.to_string());
+        return;
+    }
+    a.settings.speed = s;
+    a.persist();
+}
+fn speed_options(a: &mut App, ui: &mut Ui) {
+    for s in [0.25, 0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.] {
+        if ui
+            .selectable_label(a.settings.speed == s, format!("{s}×"))
+            .clicked()
+        {
+            set_speed(a, s);
+            ui.close();
+        }
     }
 }
 fn captions(a: &mut App, ui: &mut Ui) {
@@ -620,19 +676,7 @@ fn player_menu(a: &mut App, ui: &mut Ui) {
             }
         });
     }
-    ui.menu_button("Velocidad", |ui| {
-        for s in [0.25, 0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.] {
-            if ui
-                .selectable_label(a.settings.speed == s, format!("{s}×"))
-                .clicked()
-            {
-                a.settings.speed = s;
-                a.control(|p| p.speed(s));
-                a.persist();
-                ui.close();
-            }
-        }
-    });
+    ui.menu_button("Velocidad", |ui| speed_options(a, ui));
     if !a.settings.music
         && a.watch
             .as_ref()
@@ -1025,8 +1069,13 @@ fn comments(a: &mut App, ui: &mut Ui) {
     let mut select = None;
     ui.horizontal_wrapped(|ui| {
         ui.heading("Comentarios");
-        if !sorts.is_empty() {
-            ui.menu_button(format!("{}  Ordenar por", ic::LIST), |ui| {
+        if !sorts.is_empty() && !w.comments.busy && !w.posting {
+            let sort = if w.sort.is_empty() {
+                "Ordenar por"
+            } else {
+                &w.sort
+            };
+            ui.menu_button(format!("{}  {sort}", ic::LIST), |ui| {
                 for (label, t) in sorts {
                     if ui.button(&label).clicked() {
                         select = Some((label, t));
@@ -1038,6 +1087,8 @@ fn comments(a: &mut App, ui: &mut Ui) {
     });
     if let Some((label, t)) = select {
         w.sort = label;
+        w.comments.data.items.clear();
+        w.comments.data.next.clear();
         a.load_comments(t, None, false);
         return;
     }
@@ -1057,20 +1108,51 @@ fn comments(a: &mut App, ui: &mut Ui) {
         });
     } else {
         if let Some(c) = &w.replying {
-            ui.label(format!("Respuesta a {}", c.author));
+            ui.strong(format!("Respuesta a {}", c.author));
+            ui.add(Label::new(RichText::new(&c.text).weak()).truncate());
         }
-        ui.add(
+        let editor = ui.add_enabled(
+            !w.posting,
             TextEdit::multiline(&mut w.draft)
                 .hint_text("Agregá un comentario…")
                 .desired_rows(2)
                 .desired_width(f32::INFINITY),
         );
-        let can_post = !w.posting && !w.draft.trim().is_empty();
+        if std::mem::take(&mut w.focus_reply) && w.replying.is_some() {
+            editor.request_focus();
+            editor.scroll_to_me(Some(Align::Center));
+        }
+        let len = w.draft.trim().chars().count();
+        let can_post = !w.posting && (1..=10000).contains(&len);
+        let label = if w.posting {
+            "Enviando…"
+        } else if w.replying.is_some() {
+            "Responder"
+        } else {
+            "Publicar"
+        };
+        let submit =
+            editor.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Enter));
+        if len > 9500 {
+            ui.label(format!("{len} / 10 000 caracteres"));
+        }
         ui.horizontal(|ui| {
-            if ui.add_enabled(can_post, Button::new("Publicar")).clicked() {
+            if ui
+                .add_enabled(
+                    can_post,
+                    Button::new(label)
+                        .corner_radius(16)
+                        .min_size(vec2(92., 32.)),
+                )
+                .on_hover_text("Enviar con Ctrl+Enter")
+                .clicked()
+                || (can_post && submit)
+            {
                 a.post_comment();
             }
-            if a.watch.as_ref().is_some_and(|w| w.replying.is_some())
+            if a.watch
+                .as_ref()
+                .is_some_and(|w| w.replying.is_some() && !w.posting)
                 && ui.button("Cancelar respuesta").clicked()
                 && let Some(w) = &mut a.watch
             {
@@ -1089,16 +1171,10 @@ fn comments(a: &mut App, ui: &mut Ui) {
     let comments = w.comments.data.items.clone();
     if !err.is_empty() {
         ui.label(&err);
-        if ui.link("Reintentar comentarios").clicked() {
-            a.load_comments(
-                if next.is_empty() {
-                    initial.clone()
-                } else {
-                    next.clone()
-                },
-                None,
-                !comments.is_empty(),
-            );
+        if let Some((token, append)) = &w.comments.retry
+            && ui.link("Reintentar comentarios").clicked()
+        {
+            a.load_comments(token.clone(), None, *append);
         }
     }
     if comments.is_empty() && !busy && err.is_empty() {
@@ -1112,16 +1188,19 @@ fn comments(a: &mut App, ui: &mut Ui) {
         );
     }
     for c in comments {
-        comment(a, ui, &c);
+        comment(a, ui, &c, None);
         if !c.replies.is_empty() {
             let expanded = a.watch.as_ref().is_some_and(|w| w.expanded.contains(&c.id));
             if ui
-                .link(if expanded {
-                    "Ocultar respuestas"
-                } else {
-                    "Ver respuestas"
+                .indent(("thread", &c.id), |ui| {
+                    ui.link(if expanded {
+                        format!("{}  Ocultar respuestas", ic::CARET_UP)
+                    } else {
+                        format!("{}  Ver respuestas", ic::CARET_DOWN)
+                    })
+                    .clicked()
                 })
-                .clicked()
+                .inner
                 && let Some(w) = &mut a.watch
             {
                 if expanded {
@@ -1134,6 +1213,7 @@ fn comments(a: &mut App, ui: &mut Ui) {
                 }
             }
             if expanded && let Some(t) = a.watch.as_ref().and_then(|w| w.replies.get(&c.id)) {
+                let retry = t.retry.clone();
                 let (rows, more, err, busy) = (
                     t.data.items.clone(),
                     t.data.next.clone(),
@@ -1142,14 +1222,16 @@ fn comments(a: &mut App, ui: &mut Ui) {
                 );
                 ui.indent(&c.id, |ui| {
                     for reply in rows {
-                        comment(a, ui, &reply);
+                        comment(a, ui, &reply, Some(&c));
                     }
                     if busy {
                         ui.spinner();
                     } else if !err.is_empty() {
                         ui.label(err);
-                        if ui.link("Reintentar respuestas").clicked() {
-                            a.load_comments(c.replies.clone(), Some(c.id.clone()), false);
+                        if let Some((token, append)) = retry
+                            && ui.link("Reintentar respuestas").clicked()
+                        {
+                            a.load_comments(token, Some(c.id.clone()), append);
                         }
                     } else if !more.is_empty() && ui.link("Más respuestas").clicked() {
                         a.load_comments(more, Some(c.id.clone()), true);
@@ -1161,11 +1243,11 @@ fn comments(a: &mut App, ui: &mut Ui) {
     }
     if busy {
         ui.spinner();
-    } else if !next.is_empty() && ui.button("Más comentarios").clicked() {
+    } else if err.is_empty() && !next.is_empty() && ui.button("Más comentarios").clicked() {
         a.load_comments(next, None, true);
     }
 }
-fn comment(a: &mut App, ui: &mut Ui, c: &Comment) {
+fn comment(a: &mut App, ui: &mut Ui, c: &Comment, parent: Option<&Comment>) {
     let linked = !c.channel_id.is_empty();
     let mut open_channel = false;
     ui.horizontal_top(|ui| {
@@ -1230,7 +1312,24 @@ fn comment(a: &mut App, ui: &mut Ui, c: &Comment) {
                     job.append(word, 0., f);
                 }
             }
-            ui.label(job);
+            let long = c.text.lines().count() > 4 || c.text.chars().count() > 350;
+            let key = ui.make_persistent_id(("comment-body", &c.id));
+            let expanded = ui.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
+            if long && !expanded {
+                job.wrap.max_rows = 4;
+            }
+            ui.add(Label::new(job).wrap());
+            if long
+                && ui
+                    .link(if expanded {
+                        "Mostrar menos"
+                    } else {
+                        "Mostrar más"
+                    })
+                    .clicked()
+            {
+                ui.data_mut(|d| d.insert_temp(key, !expanded));
+            }
             ui.horizontal(|ui| {
                 let pending = a
                     .watch
@@ -1250,10 +1349,28 @@ fn comment(a: &mut App, ui: &mut Ui, c: &Comment) {
                 {
                     a.comment_like(c.clone());
                 }
-                if ui.small_button("Responder").clicked() {
+                if ui
+                    .add_enabled(
+                        !a.watch.as_ref().is_some_and(|w| w.posting),
+                        Button::new("Responder").frame(false),
+                    )
+                    .clicked()
+                {
                     if a.api.account.active() {
                         if let Some(w) = &mut a.watch {
-                            w.replying = Some(c.clone());
+                            let mut target = c.clone();
+                            if let Some(root) = parent {
+                                target.id = root.id.clone();
+                                target.replies = root.replies.clone();
+                                if target.reply.is_none() {
+                                    target.reply = root.reply.clone();
+                                }
+                                if w.draft.is_empty() && c.author.starts_with('@') {
+                                    w.draft = format!("{} ", c.author);
+                                }
+                            }
+                            w.replying = Some(target);
+                            w.focus_reply = true;
                         }
                     } else {
                         a.dialog = Dialog::Session;

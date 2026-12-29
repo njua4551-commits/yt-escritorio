@@ -402,6 +402,13 @@ impl Player {
     pub fn toggle(&self) -> Result<()> {
         self.cmd(&["cycle", "pause"])
     }
+    pub fn step_frame(&self, forward: bool) -> Result<()> {
+        self.cmd(&[if forward {
+            "frame-step"
+        } else {
+            "frame-back-step"
+        }])
+    }
     pub fn pause(&self) -> Result<()> {
         self.set_paused(true)
     }

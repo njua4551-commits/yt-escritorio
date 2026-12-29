@@ -36,6 +36,8 @@ Descargá de [Releases](https://github.com/njua4551-commits/yt-escritorio/releas
 - **Teclado:** `K` o espacio reproduce/pausa, `M` silencia o recupera el volumen anterior, `↑`/`↓` ajustan el volumen de 5 en 5, `F` cambia pantalla completa y `Alt`+`←` vuelve. En Shorts las flechas verticales cambian de video.
 - **Navegación:** `J`/`L` retroceden o avanzan 10 segundos, `←`/`→` saltan 5 segundos y `0`–`9` van al 0–90 % del video. Usá `Ctrl`+`←`/`→` para cambiar de capítulo o pasá el puntero por la barra para ver su título.
 
+- **Reproducción precisa:** en pausa, `,` retrocede un fotograma y `.` avanza uno. En videos grabados, `<` y `>` cambian la velocidad en pasos de 0,25×. Con espacio suficiente, la barra muestra el porcentaje de volumen y permite elegir la velocidad directamente.
+
 ## Compilar escritorio
 
 Necesitás **Rust estable**, Git, **Python 3.12+**, CMake, un compilador C/C++, Node.js con npm, FFmpeg y libmpv. Los recursos se preparan para la arquitectura en la que se ejecuta el script; no copies una carpeta `resources/bin` ya compilada entre sistemas. La primera compilación requiere Internet.

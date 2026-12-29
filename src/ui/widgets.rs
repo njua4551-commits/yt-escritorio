@@ -196,21 +196,18 @@ pub fn card(ui: &mut Ui, images: &mut Images, c: &Card, w: f32, progress: f32, l
             let width = ui.available_width().min(w);
             click |= title(ui, &c.title, 15., width).clicked();
             ui.spacing_mut().item_spacing.y = 0.;
-            if !c.channel.is_empty() {
-                ui.add(Label::new(RichText::new(&c.channel).color(muted(ui)).size(13.)).truncate());
-            }
-            metadata(ui, c);
+            metadata(ui, c, true);
         });
     });
     click
 }
-fn metadata(ui: &mut Ui, c: &Card) {
+fn metadata(ui: &mut Ui, c: &Card, channel: bool) {
     let views = c
         .views
         .split_once(" visualizaci")
         .map_or(c.views.as_str(), |(count, _)| count);
-    let views = if views.is_empty() {
-        String::new()
+    let views = if views.is_empty() || c.kind == Kind::Playlist {
+        views.to_owned()
     } else {
         format!("{} {views}", if c.live { ic::EYE } else { ic::PLAY })
     };
@@ -218,7 +215,43 @@ fn metadata(ui: &mut Ui, c: &Card) {
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
-        .join("  ·  ");
+        .join("  ");
+    let color = muted(ui);
+    let font = FontId::proportional(13.);
+    let width = ui
+        .painter()
+        .layout_no_wrap(meta.clone(), font.clone(), color)
+        .size()
+        .x;
+    let show_channel = channel && !c.channel.is_empty();
+    let inline = show_channel && !meta.is_empty() && width + 82. <= ui.available_width();
+    if inline {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.;
+            let left = (ui.available_width() - width - 10.).max(1.);
+            ui.add_sized(
+                [
+                    left.min(
+                        ui.painter()
+                            .layout_no_wrap(c.channel.clone(), font, color)
+                            .size()
+                            .x
+                            .ceil(),
+                    ),
+                    18.,
+                ],
+                Label::new(RichText::new(&c.channel).size(13.).color(color)).truncate(),
+            )
+            .on_hover_text(&c.channel);
+            ui.label(RichText::new(&meta).color(color).size(13.))
+                .on_hover_text(format!("{} · {}", c.views, c.date));
+        });
+        return;
+    }
+    if show_channel {
+        ui.add(Label::new(RichText::new(&c.channel).color(color).size(13.)).truncate())
+            .on_hover_text(&c.channel);
+    }
     if !meta.is_empty() {
         ui.add(Label::new(RichText::new(&meta).color(muted(ui)).size(12.)).truncate())
             .on_hover_text(meta);
@@ -263,10 +296,8 @@ pub fn row(
                         );
                     }
                 });
-            } else if !c.channel.is_empty() {
-                small(ui, &c.channel);
             }
-            metadata(ui, c);
+            metadata(ui, c, !short);
         });
     });
     click

@@ -36,6 +36,8 @@ Download the **ZIP** for Linux (x86-64 or ARM64) or Windows (x86-64) from [Relea
 - **Keyboard:** `K` or Space plays/pauses, `M` mutes or restores the previous volume, `↑`/`↓` adjust volume in steps of 5, `F` toggles fullscreen and `Alt`+Left goes back. In Shorts the vertical arrows change videos.
 - **Navigation:** `J`/`L` skip back or forward 10 seconds, `←`/`→` skip 5 seconds and `0`–`9` jump to 0–90% of the video. Use `Ctrl`+`←`/`→` to change chapters or hover over the timeline to see the chapter title.
 
+- **Precise playback:** while paused, `,` steps back one frame and `.` advances one frame. For recorded videos, `<` and `>` change speed in 0.25× steps. Wide players show the volume percentage and a speed menu.
+
 ## Measured performance
 
 Measured the **app process** on an i5-7300HQ with Intel HD 630 graphics, a 1280×800 Wayland output and fresh application profiles. Music and video used the same H.264 1920×1080 / AAC file. Audio was routed to a null output. CPU percentages are relative to **one core**.
