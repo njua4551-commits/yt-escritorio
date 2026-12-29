@@ -258,18 +258,48 @@ fn card(k: &str, v: &V) -> Option<Card> {
             c.channel_id = s(&first(&rows[0], "browseEndpoint")["browseId"]);
             c.views = text(&rows[1]["metadataParts"][0]["text"]);
             c.date = text(&rows[1]["metadataParts"][1]["text"]);
-            // Channel pages can omit the byline and put both counts in row 0.
-            if c.kind == Kind::Video
-                && c.views.is_empty()
-                && c.channel_id.is_empty()
-                && c.channel
-                    .chars()
-                    .next()
-                    .is_some_and(|ch| ch.is_ascii_digit())
-                && !text(&rows[0]["metadataParts"][1]["text"]).is_empty()
-            {
-                c.views = std::mem::take(&mut c.channel);
-                c.date = text(&rows[0]["metadataParts"][1]["text"]);
+            if c.kind == Kind::Video {
+                // Home can put the byline and stats together, or insert badge-only rows.
+                let mut parts = rows
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|row| row["metadataParts"].as_array().into_iter().flatten())
+                    .map(|part| text(&part["text"]))
+                    .filter(|t| !t.trim().is_empty());
+                let first = parts.next().unwrap_or_default();
+                let is_count = |t: &str| {
+                    let t = t.to_lowercase();
+                    ([
+                        " vista",
+                        " visualizaci",
+                        " view",
+                        " mirando",
+                        " watching",
+                        " espectador",
+                    ]
+                    .iter()
+                    .any(|word| t.contains(word))
+                        || [" k", " mil", " m"].iter().any(|unit| t.ends_with(unit)))
+                        && (t.starts_with(|ch: char| ch.is_ascii_digit())
+                            || t.starts_with("sin ")
+                            || t.starts_with("no "))
+                };
+                let mut info = parts.peekable();
+                if c.channel_id.is_empty()
+                    && is_count(&first)
+                    && !info.peek().is_some_and(|v| is_count(v))
+                {
+                    c.channel.clear();
+                    c.views = first;
+                } else {
+                    c.channel = first;
+                    c.views = info.next().unwrap_or_default();
+                }
+                c.date = info.next().unwrap_or_default();
+                if c.views.starts_with("hace ") || c.views.ends_with(" ago") {
+                    std::mem::swap(&mut c.views, &mut c.date);
+                }
             }
             c.thumb = thumb(&v["contentImage"]);
             c.avatar = thumb(&m["image"]);
@@ -510,6 +540,21 @@ pub fn watch_info(v: &V) -> WatchInfo {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn home_stats_in_one_row_or_after_a_badge() {
+        for rows in [
+            json!([{"metadataParts":[{"text":{"content":"Canal"}},{"text":{"content":"94 K vistas"}},{"text":{"content":"hace 2 días"}}]}]),
+            json!([{"metadataParts":[{"text":{"content":"Canal"}}]},{"metadataParts":[{"badge":{}}]},{"metadataParts":[{"text":{"content":"94 K vistas"}},{"text":{"content":"hace 2 días"}}]}]),
+        ] {
+            let item = json!({"lockupViewModel":{"contentId":"jNQXAC9IVRw","contentType":"LOCKUP_CONTENT_TYPE_VIDEO","metadata":{"lockupMetadataViewModel":{"title":{"content":"Video"},"metadata":{"contentMetadataViewModel":{"metadataRows":rows}}}}}});
+            let c = &page(&item).items[0];
+            assert_eq!(
+                (c.channel.as_str(), c.views.as_str(), c.date.as_str()),
+                ("Canal", "94 K vistas", "hace 2 días")
+            );
+        }
+    }
 
     #[test]
     fn live_overlay_without_channel_badges() {

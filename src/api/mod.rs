@@ -406,6 +406,51 @@ fn reel_page(v: &V) -> Page {
     }
     p
 }
+// Anonymous read only: no account headers, playback or watch tracking.
+pub async fn public_stats(http: &reqwest::Client, id: &str) -> Option<(String, String)> {
+    let mut response = http
+        .get("https://www.youtube.com/watch")
+        .query(&[("v", id), ("hl", "es")])
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let player = embedded(
+        std::str::from_utf8(&bytes).ok()?,
+        "var ytInitialPlayerResponse =",
+    )?;
+    let video = &player["videoDetails"];
+    if video["videoId"] != id {
+        return None;
+    }
+    let count = s(&video["viewCount"]);
+    let published = &player["microformat"]["playerMicroformatRenderer"]["publishDate"];
+    let date = published
+        .as_str()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|at| {
+            let elapsed = chrono::Utc::now().signed_duration_since(at);
+            match elapsed.num_days() {
+                d if d >= 365 => format!("hace {} a", d / 365),
+                d if d >= 30 => format!("hace {} mes{}", d / 30, if d >= 60 { "es" } else { "" }),
+                d if d > 0 => format!("hace {d} d"),
+                _ if elapsed.num_hours() > 0 => format!("hace {} h", elapsed.num_hours()),
+                _ => format!("hace {} min", elapsed.num_minutes().max(0)),
+            }
+        })
+        .unwrap_or_default();
+    Some((count, date))
+}
+
 fn embedded(html: &str, marker: &str) -> Option<V> {
     let (_, tail) = html.split_once(marker)?;
     serde_json::Deserializer::from_str(tail.trim_start())

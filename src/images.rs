@@ -13,6 +13,10 @@ struct Cached {
     last_used: Instant,
     pass: Option<u64>,
 }
+struct Stats {
+    value: Arc<std::sync::OnceLock<(String, String)>>,
+    requested: Instant,
+}
 
 pub struct Images {
     root: PathBuf,
@@ -23,6 +27,8 @@ pub struct Images {
     tx: mpsc::Sender<(String, Option<ColorImage>)>,
     rx: mpsc::Receiver<(String, Option<ColorImage>)>,
     loaded: HashMap<String, Cached>,
+    stats: HashMap<String, Stats>,
+    stats_limit: Arc<Semaphore>,
 }
 impl Images {
     pub fn new(root: PathBuf, http: reqwest::Client, rt: Handle) -> Self {
@@ -36,7 +42,49 @@ impl Images {
             tx,
             rx,
             loaded: Default::default(),
+            stats: Default::default(),
+            stats_limit: Arc::new(Semaphore::new(2)),
         }
+    }
+    pub fn stats(&mut self, id: &str, ctx: &egui::Context) -> Option<&(String, String)> {
+        if self.stats.get(id).is_none_or(|entry| {
+            let failed = entry
+                .value
+                .get()
+                .is_some_and(|(v, d)| v.is_empty() && d.is_empty());
+            entry.requested.elapsed().as_secs() >= if failed { 60 } else { 1800 }
+        }) {
+            // Only visible cards compete for slots; scrolling never queues a backlog.
+            let permit = self.stats_limit.clone().try_acquire_owned().ok()?;
+            if self.stats.len() >= 256
+                && let Some(old) = self
+                    .stats
+                    .iter()
+                    .min_by_key(|(_, v)| v.requested)
+                    .map(|(k, _)| k.clone())
+            {
+                self.stats.remove(&old);
+            }
+            let value = Arc::new(std::sync::OnceLock::new());
+            self.stats.insert(
+                id.to_owned(),
+                Stats {
+                    value: value.clone(),
+                    requested: Instant::now(),
+                },
+            );
+            let (http, ctx, id) = (self.http.clone(), ctx.clone(), id.to_owned());
+            self.rt.spawn(async move {
+                let _ = value.set(
+                    crate::api::public_stats(&http, &id)
+                        .await
+                        .unwrap_or_default(),
+                );
+                drop(permit);
+                ctx.request_repaint();
+            });
+        }
+        self.stats.get(id)?.value.get()
     }
     pub fn tick(&mut self, ctx: &egui::Context) {
         while let Ok((url, img)) = self.rx.try_recv() {

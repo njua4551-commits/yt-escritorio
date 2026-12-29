@@ -196,26 +196,80 @@ pub fn card(ui: &mut Ui, images: &mut Images, c: &Card, w: f32, progress: f32, l
             let width = ui.available_width().min(w);
             click |= title(ui, &c.title, 15., width).clicked();
             ui.spacing_mut().item_spacing.y = 0.;
-            metadata(ui, c, true);
+            let stats = if c.kind == Kind::Video
+                && !c.live
+                && !c.members_only
+                && c.id.len() == 11
+                && crate::data::valid_id(&c.id)
+                && c.local_source.is_empty()
+                && (c.views.is_empty() || c.date.is_empty())
+            {
+                images.stats(&c.id, ui.ctx())
+            } else {
+                None
+            };
+            metadata(ui, c, true, stats);
         });
     });
     click
 }
-fn metadata(ui: &mut Ui, c: &Card, channel: bool) {
-    let views = c
-        .views
-        .split_once(" visualizaci")
-        .map_or(c.views.as_str(), |(count, _)| count);
+fn compact_views(raw: &str) -> String {
+    let mut value = raw.trim();
+    for suffix in [" visualizaci", " vista", " view"] {
+        if let Some((count, _)) = value.split_once(suffix) {
+            value = count;
+            break;
+        }
+    }
+    let digits = value.replace(['.', ',', '\u{a0}', ' '], "");
+    if let Ok(n) = digits.parse::<u64>() {
+        for (factor, unit) in [(1_000_000_000, "B"), (1_000_000, "M"), (1000, "K")] {
+            if n >= factor {
+                return format!(
+                    "{} {unit}",
+                    format!("{:.1}", n as f64 / factor as f64).trim_end_matches(".0")
+                );
+            }
+        }
+    }
+    if let Some(n) = value.strip_suffix(" mil") {
+        return format!("{n} K");
+    }
+    value.to_owned()
+}
+fn metadata(ui: &mut Ui, c: &Card, channel: bool, stats: Option<&(String, String)>) {
+    let mut count = c.views.as_str();
+    let mut date = c.date.as_str();
+    if let Some((v, d)) = stats {
+        if count.is_empty() {
+            count = v;
+        }
+        if date.is_empty() {
+            date = d;
+        }
+    }
+    let views = if c.kind == Kind::Video && !c.live {
+        compact_views(count)
+    } else {
+        count.to_owned()
+    };
+    let short_date = date
+        .replace(" días", " d")
+        .replace(" día", " d")
+        .replace(" horas", " h")
+        .replace(" hora", " h")
+        .replace(" semanas", " sem")
+        .replace(" años", " a");
     let views = if views.is_empty() || c.kind == Kind::Playlist {
         views.to_owned()
     } else {
         format!("{} {views}", if c.live { ic::EYE } else { ic::PLAY })
     };
-    let meta = [views.as_str(), c.date.as_str()]
+    let meta = [views.as_str(), short_date.as_str()]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
-        .join("  ");
+        .join(" · ");
     let color = muted(ui);
     let font = FontId::proportional(13.);
     let width = ui
@@ -227,8 +281,8 @@ fn metadata(ui: &mut Ui, c: &Card, channel: bool) {
     let inline = show_channel && !meta.is_empty() && width + 82. <= ui.available_width();
     if inline {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.;
-            let left = (ui.available_width() - width - 10.).max(1.);
+            ui.spacing_mut().item_spacing.x = 4.;
+            let left = (ui.available_width() - width - 16.).max(1.);
             ui.add_sized(
                 [
                     left.min(
@@ -243,8 +297,8 @@ fn metadata(ui: &mut Ui, c: &Card, channel: bool) {
                 Label::new(RichText::new(&c.channel).size(13.).color(color)).truncate(),
             )
             .on_hover_text(&c.channel);
-            ui.label(RichText::new(&meta).color(color).size(13.))
-                .on_hover_text(format!("{} · {}", c.views, c.date));
+            ui.label(RichText::new(format!("· {meta}")).color(color).size(13.))
+                .on_hover_text(format!("{count} · {date}"));
         });
         return;
     }
@@ -297,7 +351,7 @@ pub fn row(
                     }
                 });
             }
-            metadata(ui, c, !short);
+            metadata(ui, c, !short, None);
         });
     });
     click
