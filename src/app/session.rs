@@ -184,6 +184,7 @@ impl App {
             self.settings.browser = api.account.browser_source().to_owned();
         }
         self.account_revision += 1;
+        self.inbox = Default::default();
         self.api = api;
         if let Some((_, task)) = self.prefetch.take() {
             task.abort();

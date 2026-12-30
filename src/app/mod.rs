@@ -2,6 +2,7 @@ mod history;
 mod library;
 #[cfg(any(target_os = "linux", windows))]
 mod media;
+mod notifications;
 mod playback;
 mod session;
 mod updates;
@@ -202,6 +203,7 @@ pub struct App {
     pub reasons: Vec<(String, String)>,
     pub reason: String,
     pub toast: Option<(String, Instant)>,
+    pub inbox: notifications::Inbox,
     pub logo: [egui::TextureHandle; 2],
     pub needs_scroll: bool,
     jobs_at: Instant,
@@ -291,6 +293,7 @@ impl App {
             reasons: vec![],
             reason: String::new(),
             toast: None,
+            inbox: Default::default(),
             logo,
             needs_scroll: false,
             jobs_at: Instant::now(),
@@ -457,7 +460,6 @@ impl App {
                     Route::Channel(id, tab) => api.channel(&id, &tab).await,
                     Route::Subscriptions => api.local_subs(channels).await,
                     Route::History => api.watch_history().await,
-                    Route::Notifications => api.notifications().await,
                     _ => Ok(Page::default()),
                 }
             },
@@ -634,6 +636,7 @@ impl App {
             f(self);
         }
         self.retry_browser_when_due();
+        self.fetch_notices(false);
         self.schedule_update();
         self.images.tick(&self.ctx);
         if self

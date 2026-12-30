@@ -357,7 +357,7 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
         }
     }
     if let Some(p) = &mut a.player {
-        p.preview_area(ui, preview);
+        p.preview_area(ui, a.inbox.area.or(preview));
     }
 }
 fn seek(a: &mut App, ui: &mut Ui, player: Rect) -> Option<Rect> {
@@ -396,6 +396,9 @@ fn seek(a: &mut App, ui: &mut Ui, player: Rect) -> Option<Rect> {
     // Scrub through thumbnails without restarting the stream on every mouse move.
     if res.clicked() || res.drag_stopped() {
         a.control(|p| p.seek(t));
+    }
+    if a.inbox.area.is_some() {
+        return None;
     }
     let bottom = r.top() - 10.;
     let bounds = player.intersect(ui.clip_rect()).shrink(6.);
@@ -1459,7 +1462,10 @@ pub fn shorts(a: &mut App, ui: &mut Ui) {
                 comments(a, ui);
             });
     }
-    if !ui.ctx().wants_keyboard_input() && a.short_move.elapsed() > Duration::from_millis(380) {
+    if !ui.ctx().wants_keyboard_input()
+        && !Popup::is_any_open(ui.ctx())
+        && a.short_move.elapsed() > Duration::from_millis(380)
+    {
         let dir = ui.input(|i| {
             let wheel = i.raw_scroll_delta.y;
             let over = i

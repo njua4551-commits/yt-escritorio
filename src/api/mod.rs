@@ -363,29 +363,108 @@ impl Api {
         p.items.sort_by(|a, b| b.date.cmp(&a.date));
         Ok(p)
     }
-    pub async fn notifications(&self) -> Result<Page> {
+    pub async fn notifications(&self) -> Result<Vec<Notice>> {
         ensure!(
             self.account.web(),
             "Importá una sesión del navegador para ver las notificaciones"
         );
         let v = self
-            .post("notification/get_notification_menu", json!({}))
+            .post(
+                "notification/get_notification_menu",
+                json!({"notificationsMenuRequestType":"NOTIFICATIONS_MENU_REQUEST_TYPE_INBOX"}),
+            )
             .await?;
-        let mut p = Page::default();
-        for n in nodes(&v, "notificationRenderer") {
-            let id = s(&first(&n["navigationEndpoint"], "watchEndpoint")["videoId"]);
-            if valid_id(&id) {
-                p.items.push(Card {
-                    id,
-                    title: text(&n["shortMessage"]),
-                    date: text(&n["sentTimeText"]),
-                    thumb: thumb(&n["videoThumbnail"]),
-                    ..Default::default()
-                });
-            }
-        }
-        Ok(p)
+        notification_menu(&v)
     }
+}
+
+fn notification_menu(v: &V) -> Result<Vec<Notice>> {
+    check_browser_session(v)?;
+    let mut notices = Vec::new();
+    for n in nodes(v, "notificationRenderer") {
+        let ep = &n["navigationEndpoint"];
+        let path = ep
+            .pointer("/commandMetadata/webCommandMetadata/url")
+            .and_then(V::as_str)
+            .unwrap_or_default();
+        let link = (path.starts_with("/post/")
+            || path.starts_with("/watch?") && path.contains("lc=")
+            || path.starts_with("/playlist?")
+            || path.starts_with("/@"))
+        .then(|| format!("{BASE}{path}"));
+        let (id, kind) = [
+            (s(&first(ep, "reelWatchEndpoint")["videoId"]), Kind::Short),
+            (s(&first(ep, "watchEndpoint")["videoId"]), Kind::Video),
+            (s(&first(ep, "browseEndpoint")["browseId"]), Kind::Channel),
+        ]
+        .into_iter()
+        .find(|(id, k)| valid_id(id) && (*k != Kind::Channel || id.starts_with("UC")))
+        .unwrap_or_default();
+        let title = text(&n["shortMessage"]);
+        let mut key = s(&n["notificationId"]);
+        if key.is_empty() {
+            // Relative timestamps change between polls. Distinguish repeated
+            // messages by occurrence, without turning each minute into a new event.
+            let prefix = format!("anonymous:{id}:{path}:{title}:");
+            let index = notices
+                .iter()
+                .filter(|other: &&Notice| other.key.starts_with(&prefix))
+                .count();
+            key = format!("{prefix}{index}");
+        }
+        if title.is_empty() || notices.iter().any(|item: &Notice| item.key == key) {
+            continue;
+        }
+        notices.push(Notice {
+            key,
+            link,
+            read: n["read"].as_bool().unwrap_or(false),
+            card: Card {
+                id,
+                kind,
+                title,
+                avatar: thumb(&n["thumbnail"]),
+                date: text(&n["sentTimeText"]),
+                thumb: thumb(&n["videoThumbnail"]),
+                ..Default::default()
+            },
+        });
+        if notices.len() == 100 {
+            break;
+        }
+    }
+    ensure!(
+        !notices.is_empty()
+            || first(v, "multiPageMenuRenderer")["sections"]
+                .as_array()
+                .is_some_and(Vec::is_empty),
+        "YouTube no devolvió el menú de notificaciones"
+    );
+    Ok(notices)
+}
+
+#[test]
+fn notifications_distinguish_events_and_empty_menus() {
+    let event = |id: &str| json!({"notificationRenderer":{"shortMessage":{"simpleText":"Respuesta"},"notificationId":id,"navigationEndpoint":{"watchEndpoint":{"videoId":"abcdefghijk"}}}});
+    let list=notification_menu(&json!([event("a"),event("b"),event("a"),{"notificationRenderer":{"shortMessage":{"simpleText":"Novedad"},"read":true}}])).unwrap();
+    assert_eq!(list.len(), 3);
+    assert!(list[2].read && list[2].card.id.is_empty());
+    assert!(notification_menu(&json!({})).is_err());
+    assert!(
+        notification_menu(&json!({"messageRenderer":{"text":{"simpleText":"Error"}}})).is_err()
+    );
+    let anonymous = |age: &str| json!({"notificationRenderer":{"shortMessage":{"simpleText":"Respuesta"},"sentTimeText":{"simpleText":age}}});
+    assert_eq!(
+        notification_menu(&json!([anonymous("1 min"), anonymous("2 min")]))
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(
+        notification_menu(&json!({"multiPageMenuRenderer":{"sections":[]}}))
+            .unwrap()
+            .is_empty()
+    );
 }
 fn reel_page(v: &V) -> Page {
     let mut p = Page {

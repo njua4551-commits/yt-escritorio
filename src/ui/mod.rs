@@ -2,6 +2,7 @@ mod audio;
 mod dialogs;
 mod feeds;
 mod library;
+mod notifications;
 mod settings;
 pub mod style;
 mod watch;
@@ -43,8 +44,9 @@ pub fn video_link(input: &str) -> Option<Card> {
     })
 }
 pub fn draw(a: &mut App, ctx: &Context) {
+    a.inbox.area = None;
     let safe = ctx.available_rect();
-    if ctx.input(|i| i.key_pressed(Key::Escape)) {
+    if !Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(Key::Escape)) {
         if !matches!(a.dialog, Dialog::None) {
             a.dialog = Dialog::None;
         } else if a.search_focus {
@@ -227,7 +229,6 @@ fn compact_header(a: &mut App, ui: &mut Ui) {
                 ("Inicio", Route::Home),
                 ("Historial", Route::History),
                 ("Playlists", Route::Lists),
-                ("Notificaciones", Route::Notifications),
                 ("Ajustes", Route::Settings),
             ] {
                 if ui.button(name).clicked() {
@@ -241,7 +242,7 @@ fn compact_header(a: &mut App, ui: &mut Ui) {
             }
         });
         let edit = ui.add_sized(
-            [ui.available_width() - 44., 38.],
+            [ui.available_width() - 88., 38.],
             TextEdit::singleline(&mut a.query)
                 .id(Id::new("search"))
                 .hint_text("Buscar en YouTube"),
@@ -250,6 +251,7 @@ fn compact_header(a: &mut App, ui: &mut Ui) {
         if icon(ui, ic::MAGNIFYING_GLASS, "Buscar").clicked() {
             a.search(a.query.clone());
         }
+        notifications::bell(a, ui);
     });
 }
 fn suggestions(a: &mut App, ui: &Ui, edit: &Response, field: Rect) {
@@ -405,7 +407,7 @@ fn header(a: &mut App, ui: &mut Ui, player_menu: bool) {
     let r = ui.max_rect();
     let w = r.width();
     let left = if w > 920. { 192. } else { 148. };
-    let right = if w > 1050. { 305. } else { 170. };
+    let right = if w > 950. { 305. } else { 185. };
     let response = ui.interact(r, Id::new("title-drag"), Sense::click_and_drag());
     if response.drag_started() {
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
@@ -583,15 +585,16 @@ fn header(a: &mut App, ui: &mut Ui, player_menu: bool) {
                 {
                     a.dialog = Dialog::Session;
                 }
-                if icon(ui, ic::BELL, "Notificaciones").clicked() {
-                    a.navigate(Route::Notifications);
-                }
+                notifications::bell(a, ui);
                 if icon(ui, ic::PLUS, "Crear playlist").clicked() {
                     a.input.clear();
                     a.dialog = Dialog::Create;
                 }
-            } else if icon(ui, ic::USER_CIRCLE, account_label).clicked() {
-                a.dialog = Dialog::Session;
+            } else {
+                if icon(ui, ic::USER_CIRCLE, account_label).clicked() {
+                    a.dialog = Dialog::Session;
+                }
+                notifications::bell(a, ui);
             }
         },
     );

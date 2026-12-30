@@ -14,6 +14,8 @@ Download the **ZIP** for Linux (x86-64 or ARM64) or Windows (x86-64) from [Relea
 
 ## Using the app
 
+- **Notifications:** with a connected browser session, the app checks YouTube every 90 seconds while open. Filter unread items or mark them as read for this session. Comment and post links open on YouTube.
+
 - **Find and watch:** type a title or paste a YouTube link. A **Members only** label on the thumbnail identifies restricted videos when YouTube supplies that information. You can still play them with a connected browser account that has the required membership. If YouTube offers no recommendations, Home labels the public search selection it uses instead.
 - **Video actions:** open **…** below the player to save or download the video. For collaborations, select the names or **Suscribirse** to choose a channel.
 - **System controls:** while playing video or music, select **YT Escritorio** in the Linux (MPRIS) or Windows media panel. You can pause, resume and use media keys. Seeking and track navigation depend on the content and the controls your system offers.

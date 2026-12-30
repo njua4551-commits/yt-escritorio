@@ -238,10 +238,6 @@ pub fn view(a: &mut App, ui: &mut Ui) {
                 );
                 list_controls(a, ui);
             }
-            Route::Notifications => {
-                ui.heading("Notificaciones");
-                ui.add_space(8.);
-            }
             _ => {}
         }
         if !a.page.items.is_empty() {
@@ -328,10 +324,6 @@ pub fn page_status(a: &mut App, ui: &mut Ui) {
             Route::Subscriptions => (
                 "Tus canales, en orden cronológico",
                 "Suscribite desde un video o importá tus canales en Ajustes.",
-            ),
-            Route::Notifications => (
-                "No hay notificaciones",
-                "Las novedades de tu cuenta aparecen acá.",
             ),
             Route::Channel(..) => (
                 "No hay publicaciones en esta sección",

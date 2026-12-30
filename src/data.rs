@@ -201,7 +201,13 @@ pub enum Route {
     History,
     Downloads,
     Settings,
-    Notifications,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Notice {
+    pub key: String,
+    pub card: Card,
+    pub read: bool,
+    pub link: Option<String>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Page {
