@@ -47,7 +47,7 @@ impl App {
             return;
         }
         if !force && let Some(last) = self.inbox.last {
-            let delay = Duration::from_secs(90);
+            let delay = Duration::from_secs(60);
             if let Some(left) = delay.checked_sub(last.elapsed()) {
                 self.ctx.request_repaint_after(left);
                 return;
