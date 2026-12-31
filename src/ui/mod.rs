@@ -43,8 +43,31 @@ pub fn video_link(input: &str) -> Option<Card> {
         ..Default::default()
     })
 }
+fn next_button(a: &mut App, ui: &mut Ui) {
+    let Some(next) = a.next_track() else { return };
+    let hint = format!("Siguiente (Mayús + N): {}", next.title);
+    if icon(ui, ic::SKIP_FORWARD, &hint).clicked() {
+        a.skip_next();
+    }
+}
+
 pub fn draw(a: &mut App, ctx: &Context) {
     a.inbox.area = None;
+    if a.watch.is_some()
+        && !ctx.wants_keyboard_input()
+        && !a.search_focus
+        && matches!(a.dialog, Dialog::None)
+        && !Popup::is_any_open(ctx)
+        && ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(e, Event::Key {
+            key: Key::N, pressed: true, repeat: false, modifiers, ..
+        } if *modifiers == Modifiers::SHIFT)
+            })
+        })
+    {
+        a.skip_next();
+    }
     let safe = ctx.available_rect();
     if !Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(Key::Escape)) {
         if !matches!(a.dialog, Dialog::None) {
@@ -144,6 +167,7 @@ pub fn draw(a: &mut App, ctx: &Context) {
                         {
                             a.control(|p| p.toggle());
                         }
+                        next_button(a, ui);
                         if icon(ui, ic::X, "Cerrar reproductor").clicked() {
                             a.stop_video();
                         }

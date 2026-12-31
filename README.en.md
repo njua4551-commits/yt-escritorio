@@ -38,6 +38,7 @@ Download the **ZIP** for Linux (x86-64 or ARM64) or Windows (x86-64) from [Relea
 - **Channels:** click a name or avatar in search results, comments or replies to open the channel when YouTube provides a link.
 - **Shorts:** Home and Subscriptions show Shorts in a row of vertical thumbnails. Use the arrows to browse more or select one to open the Shorts player.
 - **Keyboard:** `K` or Space plays/pauses, `M` mutes or restores the previous volume, `↑`/`↓` adjust volume in steps of 5, `F` toggles fullscreen and `Alt`+Left goes back. In Shorts the vertical arrows change videos.
+- **Next:** click the button beside pause or press `Shift + N` to play the next song or video in the playlist. Outside a playlist, this opens the next recommended video even when autoplay is off.
 - **Navigation:** `J`/`L` skip back or forward 10 seconds, `←`/`→` skip 5 seconds and `0`–`9` jump to 0–90% of the video. Use `Ctrl`+`←`/`→` to change chapters or hover over the timeline to see the chapter title.
 
 - **Precise playback:** while paused, `,` steps back one frame and `.` advances one frame. For recorded videos, `<` and `>` change speed in 0.25× steps. Wide players show the volume percentage and a speed menu.

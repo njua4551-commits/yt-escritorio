@@ -493,20 +493,34 @@ impl App {
         }
     }
     pub(super) fn upcoming(&self) -> Option<&Card> {
+        if !self.settings.autoplay && self.route != Route::Shorts && self.playing_list.is_empty() {
+            return None;
+        }
+        self.next_track()
+    }
+
+    pub fn next_track(&self) -> Option<&Card> {
         if self.route == Route::Shorts {
             self.page.items.get(self.short_ix + 1)
         } else if !self.playing_list.is_empty() {
             self.playing_list.get(self.next_list_index()?)
-        } else if self.settings.autoplay {
-            self.watch
-                .as_ref()?
-                .info
+        } else {
+            let w = self.watch.as_ref()?;
+            w.info
                 .related
                 .items
                 .iter()
-                .find(|c| c.kind == Kind::Video)
-        } else {
-            None
+                .find(|c| c.kind == Kind::Video && c.id != w.card.id)
+        }
+    }
+
+    pub fn skip_next(&mut self) {
+        if self.route == Route::Shorts {
+            self.short_step(1);
+        } else if !self.playing_list.is_empty() {
+            self.next_in_list();
+        } else if let Some(c) = self.next_track().cloned() {
+            self.open(c);
         }
     }
     fn preload_next(&mut self) {

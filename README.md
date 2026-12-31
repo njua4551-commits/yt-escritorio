@@ -38,6 +38,7 @@ Descargá de [Releases](https://github.com/njua4551-commits/yt-escritorio/releas
 - **Canales:** abrí un canal desde su foto o nombre en la búsqueda, los comentarios y las respuestas cuando YouTube incluya el enlace.
 - **Shorts:** en Inicio y Suscripciones aparecen en una fila de miniaturas verticales. Usá las flechas para ver más o elegí uno para abrir el reproductor de Shorts.
 - **Teclado:** `K` o espacio reproduce/pausa, `M` silencia o recupera el volumen anterior, `↑`/`↓` ajustan el volumen de 5 en 5, `F` cambia pantalla completa y `Alt`+`←` vuelve. En Shorts las flechas verticales cambian de video.
+- **Siguiente:** pulsá el botón junto a pausa o `Mayús + N` para pasar al siguiente tema o video de la playlist. Fuera de una lista abre el próximo video recomendado, aunque hayas desactivado la reproducción automática.
 - **Navegación:** `J`/`L` retroceden o avanzan 10 segundos, `←`/`→` saltan 5 segundos y `0`–`9` van al 0–90 % del video. Usá `Ctrl`+`←`/`→` para cambiar de capítulo o pasá el puntero por la barra para ver su título.
 
 - **Reproducción precisa:** en pausa, `,` retrocede un fotograma y `.` avanza uno. En videos grabados, `<` y `>` cambian la velocidad en pasos de 0,25×. Con espacio suficiente, la barra muestra el porcentaje de volumen y permite elegir la velocidad directamente.

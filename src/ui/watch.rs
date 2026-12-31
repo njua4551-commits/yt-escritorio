@@ -235,7 +235,10 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
                 {
                     a.control(|p| p.toggle());
                 }
-                if size.x >= 340.
+                if !short {
+                    super::next_button(a, ui);
+                }
+                if size.x >= 380.
                     && icon(
                         ui,
                         if volume <= 0. {
@@ -288,7 +291,7 @@ pub fn player(a: &mut App, ui: &mut Ui, size: Vec2) {
                     {
                         a.return_to_live();
                     }
-                } else if size.x >= 310. {
+                } else if size.x >= 350. {
                     ui.label(RichText::new(format!("{} / {}", clock(now), clock(total))).size(12.));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

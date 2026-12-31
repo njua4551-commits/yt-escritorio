@@ -65,7 +65,7 @@ impl App {
             return;
         }
         let old = self.media_session.as_ref().map(|s| &s.state);
-        let next = self.upcoming().is_some();
+        let next = self.next_track().is_some();
         let previous = if self.route == Route::Shorts {
             self.short_ix > 0
         } else {
@@ -154,20 +154,17 @@ impl App {
     }
 
     fn media_step(&mut self, forward: bool) {
-        if self.route == Route::Shorts {
-            self.short_step(if forward { 1 } else { -1 });
-        } else if !self.playing_list.is_empty() {
-            if forward {
-                self.next_in_list();
-            } else if let Some(index) = self
+        if forward {
+            self.skip_next();
+        } else if self.route == Route::Shorts {
+            self.short_step(-1);
+        } else if !self.playing_list.is_empty()
+            && let Some(index) = self
                 .sequence
                 .checked_sub(1)
                 .or_else(|| self.repeat.then(|| self.playing_list.len() - 1))
-            {
-                self.step_list(index);
-            }
-        } else if forward && let Some(c) = self.upcoming().cloned() {
-            self.open(c);
+        {
+            self.step_list(index);
         }
     }
 
