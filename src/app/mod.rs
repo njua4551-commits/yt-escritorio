@@ -4,6 +4,7 @@ mod library;
 mod media;
 mod notifications;
 mod playback;
+mod playlist;
 mod session;
 mod updates;
 use crate::{
@@ -187,6 +188,9 @@ pub struct App {
     pub remote_subs: bool,
     pub history_view: HistoryView,
     pub playing_list: Vec<Card>,
+    list_context: Option<(String, bool)>,
+    pub list_bookmark: Option<playlist::Bookmark>,
+    pub finding_bookmark: bool,
     pub sequence: usize,
     pub repeat: bool,
     pub short_ix: usize,
@@ -277,6 +281,9 @@ impl App {
             remote_subs: false,
             history_view: HistoryView::Local,
             playing_list: vec![],
+            list_context: None,
+            list_bookmark: None,
+            finding_bookmark: false,
             sequence: 0,
             repeat: false,
             short_ix: 0,
@@ -382,6 +389,9 @@ impl App {
     pub fn reload(&mut self) {
         self.epoch += 1;
         self.page = Page::default();
+        self.finding_bookmark = false;
+        let saved = self.db.bookmark(&self.route);
+        self.list_bookmark = self.feedback(saved).flatten();
         self.page_error.clear();
         self.page_busy = false;
         match self.db.history(false) {
@@ -510,7 +520,13 @@ impl App {
                         a.start_video(c, None);
                     }
                 }
-                Err(e) => a.page_error = e,
+                Err(e) => {
+                    a.finding_bookmark = false;
+                    a.page_error = e;
+                }
+            }
+            if a.finding_bookmark {
+                a.continue_list();
             }
         });
     }
@@ -576,7 +592,6 @@ impl App {
         self.navigate(Route::Search(q, self.filters.clone()));
     }
     pub fn open(&mut self, c: Card) {
-        self.playing_list.clear();
         match c.kind {
             Kind::Channel => self.navigate(Route::Channel(c.id, "videos".into())),
             Kind::Playlist => self.navigate(Route::RemoteList {

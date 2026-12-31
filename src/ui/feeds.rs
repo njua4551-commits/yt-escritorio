@@ -669,6 +669,12 @@ fn rows(a: &mut App, ui: &mut Ui) {
                         w,
                         if a.route == Route::History && a.history_view == HistoryView::YouTube {
                             c.resume.fraction(&c.duration)
+                        } else if matches!(a.route, Route::List(_) | Route::RemoteList { .. }) {
+                            a.list_bookmark
+                                .as_ref()
+                                .filter(|m| m.video == c.id)
+                                .zip(timecode(&c.duration).filter(|d| *d > 0.))
+                                .map_or(0., |(m, d)| (m.seconds / d).clamp(0., 1.) as f32)
                         } else {
                             progress(&a.history, &c.id)
                         },
@@ -710,7 +716,11 @@ fn rows(a: &mut App, ui: &mut Ui) {
         if matches!(a.route, Route::List(_) | Route::RemoteList { .. })
             && matches!(card.kind, Kind::Video | Kind::Short)
         {
-            a.start_list(index, false);
+            if a.list_bookmark.as_ref().is_some_and(|m| m.video == card.id) {
+                a.continue_list();
+            } else {
+                a.start_list(index, false);
+            }
         } else {
             a.open(card.clone());
         }
@@ -773,7 +783,33 @@ fn filters(a: &mut App, ui: &mut Ui) {
     }
 }
 fn list_controls(a: &mut App, ui: &mut Ui) {
-    ui.horizontal(|ui| {
+    if let Some(mark) = &a.list_bookmark {
+        let title = a
+            .page
+            .items
+            .iter()
+            .find(|c| c.id == mark.video)
+            .map(|c| c.title.clone());
+        let label = format!("{}  Continuar · {}", ic::PLAY, clock(mark.seconds));
+        ui.horizontal(|ui| {
+            if a.finding_bookmark {
+                ui.spinner();
+                if ui.button("Cancelar búsqueda").clicked() {
+                    a.finding_bookmark = false;
+                }
+            } else if ui
+                .add_enabled_ui(!a.page_busy, |ui| pill(ui, label, true))
+                .inner
+                .clicked()
+            {
+                a.continue_list();
+            }
+            if let Some(title) = title {
+                ui.add(Label::new(&title).truncate()).on_hover_text(title);
+            }
+        });
+    }
+    ui.horizontal_wrapped(|ui| {
         if pill(ui, format!("{}  Reproducir", ic::PLAY), false).clicked() {
             a.start_list(0, false);
         }

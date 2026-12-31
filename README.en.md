@@ -14,6 +14,8 @@ Download the **ZIP** for Linux (x86-64 or ARM64) or Windows (x86-64) from [Relea
 
 ## Using the app
 
+- **Playlists:** “Continuar” resumes each playlist at its own video and time on this computer, including shuffled queues. “Reproducir” starts over. Watching the same video elsewhere leaves the bookmark intact. Pausing watch history also pauses bookmark updates.
+
 - **Notifications:** with a connected browser session, the app checks YouTube every 60 seconds while open. Filter unread items or mark them as read for this session. Comment and post links open on YouTube.
 
 - **Find and watch:** type a title or paste a YouTube link. A **Members only** label on the thumbnail identifies restricted videos when YouTube supplies that information. You can still play them with a connected browser account that has the required membership. If YouTube offers no recommendations, Home labels the public search selection it uses instead.

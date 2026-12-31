@@ -14,6 +14,8 @@ Descargá de [Releases](https://github.com/njua4551-commits/yt-escritorio/releas
 
 ## Uso
 
+- **Playlists:** «Continuar» retoma el video y el segundo guardados en esta PC para cada lista, incluso en modo aleatorio. «Reproducir» empieza de nuevo. Ver el mismo video fuera de la lista no cambia el marcador. Pausar el historial también pausa el guardado de estos marcadores.
+
 - **Campana:** con una sesión del navegador conectada, la app consulta los avisos de YouTube cada 60 segundos mientras está abierta. Podés filtrar los pendientes y marcarlos como leídos en esta sesión. Los enlaces a comentarios o publicaciones se abren en YouTube.
 
 - **Actualizaciones:** la app descarga directamente la última versión estable para tu arquitectura, aunque te hayas saltado varias versiones. Busca al abrirse y luego una vez al día, verifica el SHA-256 del ZIP y abre la nueva versión al reiniciar la app. En **Ajustes → Actualizaciones** podés desactivar la descarga automática o buscar en el momento. Esta opción es independiente de las actualizaciones de `yt-dlp`.

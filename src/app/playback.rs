@@ -6,6 +6,9 @@ use eframe::egui::ViewportCommand as V;
 use rusqlite::params;
 impl App {
     pub fn open_video(&mut self, c: Card, file: Option<String>) {
+        self.open_track(c, file, None);
+    }
+    pub(super) fn open_track(&mut self, c: Card, file: Option<String>, position: Option<f64>) {
         self.trail.push(self.route.clone());
         self.route = Route::Watch(c.id.clone());
         self.epoch += 1;
@@ -13,17 +16,25 @@ impl App {
         self.search_focus = false;
         self.needs_scroll = true;
         self.page_error.clear();
-        self.start_video(c, file);
+        self.finding_bookmark = false;
+        self.start_track(c, file, position);
     }
-    pub(super) fn start_video(&mut self, mut c: Card, file: Option<String>) {
+    pub(super) fn start_video(&mut self, c: Card, file: Option<String>) {
+        self.start_track(c, file, None);
+    }
+    fn start_track(&mut self, mut c: Card, file: Option<String>, position: Option<f64>) {
         let matching = self.prefetch.take_if(|(id, _)| id == &c.id);
-        self.stop_video();
+        if position.is_some() {
+            self.finish_track();
+        } else {
+            self.stop_video();
+        }
         self.prefetch = matching;
         if let Some(source) = &file {
             c.local_source = source.clone();
         }
         let file = file.or_else(|| (!c.local_source.is_empty()).then(|| c.local_source.clone()));
-        let start = self.db.progress(&c.id).unwrap_or_default();
+        let start = position.unwrap_or_else(|| self.db.progress(&c.id).unwrap_or_default());
         let offline = file.is_some();
         let id = c.id.clone();
         self.watch = Some(Watching::new(c, start, &self.settings, file));
@@ -159,6 +170,11 @@ impl App {
         ));
     }
     pub fn stop_video(&mut self) {
+        self.finish_track();
+        self.list_context = None;
+        self.playing_list.clear();
+    }
+    fn finish_track(&mut self) {
         if let Some(task) = self.resolution.take() {
             task.abort();
         }
@@ -175,6 +191,7 @@ impl App {
         self.watch = None;
     }
     fn save_position(&mut self) {
+        self.save_list_position();
         if !self.settings.pause_history
             && let (Some(w), Some(p)) = (&self.watch, &self.player)
             && (p.ready || p.ended)
@@ -299,8 +316,9 @@ impl App {
                     w.error = e.to_string();
                 }
             }
-            let local_due =
-                (p.paused && !was_paused) || w.last_save.elapsed() >= Duration::from_secs(5);
+            let local_due = (p.paused && !was_paused)
+                || w.last_save.elapsed() >= Duration::from_secs(5)
+                || (clock_reset && self.list_context.is_some() && p.pos > 0.);
             if local_due {
                 w.last_save = Instant::now();
             }
@@ -516,21 +534,7 @@ impl App {
             self.prefetch = Some((key, task.abort_handle()));
         }
     }
-    pub fn start_list(&mut self, from: usize, shuffle: bool) {
-        let playable = |c: &&Card| matches!(c.kind, Kind::Video | Kind::Short);
-        let sequence = self.page.items.iter().take(from).filter(playable).count();
-        let mut items: Vec<_> = self.page.items.iter().filter(playable).cloned().collect();
-        if shuffle {
-            use rand::seq::SliceRandom;
-            items.shuffle(&mut rand::rng());
-        }
-        if let Some(c) = items.get(sequence).cloned() {
-            self.sequence = sequence;
-            self.playing_list = items;
-            self.open_video(c, None);
-        }
-    }
-    fn next_list_index(&self) -> Option<usize> {
+    pub(super) fn next_list_index(&self) -> Option<usize> {
         let n = self.sequence + 1;
         if n < self.playing_list.len() {
             Some(n)
@@ -540,8 +544,7 @@ impl App {
     }
     pub(super) fn next_in_list(&mut self) {
         if let Some(n) = self.next_list_index() {
-            self.sequence = n;
-            self.open_video(self.playing_list[n].clone(), None);
+            self.step_list(n);
         }
     }
     pub fn load_comments(&mut self, token: String, parent: Option<String>, append: bool) {

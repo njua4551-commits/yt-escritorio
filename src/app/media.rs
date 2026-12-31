@@ -164,8 +164,7 @@ impl App {
                 .checked_sub(1)
                 .or_else(|| self.repeat.then(|| self.playing_list.len() - 1))
             {
-                self.sequence = index;
-                self.open_video(self.playing_list[index].clone(), None);
+                self.step_list(index);
             }
         } else if forward && let Some(c) = self.upcoming().cloned() {
             self.open(c);

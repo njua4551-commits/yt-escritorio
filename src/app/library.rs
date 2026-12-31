@@ -328,7 +328,13 @@ impl App {
                     }
                     let db = Db::open(&path)?;
                     if delete {
-                        db.0.execute("DELETE FROM playlists WHERE id=?", [list.id])?;
+                        let tx = db.0.unchecked_transaction()?;
+                        tx.execute("DELETE FROM playlists WHERE id=?", [list.id])?;
+                        tx.execute(
+                            "DELETE FROM settings WHERE key=?",
+                            [format!("playlist:local:{}", list.id)],
+                        )?;
+                        tx.commit()?;
                     } else {
                         db.0.execute(
                             "UPDATE playlists SET name=? WHERE id=?",
