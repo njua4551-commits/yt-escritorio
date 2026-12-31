@@ -552,6 +552,10 @@ async fn transfer(
     notify: &mut impl Fn(Progress) -> Result<()>,
 ) -> Result<String> {
     let mut progress = TransferProgress::new(info);
+    // yt-dlp otherwise reports success after skipping missing DASH/HLS fragments.
+    if info["is_live"] != true {
+        cmd.arg("--abort-on-unavailable-fragments");
+    }
     cmd.args(["--newline","--progress","--continue","--no-overwrites","--restrict-filenames","--trim-filenames","150","--paths"]).arg(folder)
         .arg("--paths").arg(format!("temp:{}",folder.join(".yt-parciales").join(j.id.to_string()).display()))
         .arg("-o").arg(format!("%(title).95B [%(id)s]-{}.%(ext)s",j.id))

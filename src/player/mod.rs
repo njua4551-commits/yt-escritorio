@@ -206,7 +206,7 @@ impl Player {
         // Read VOD in bursts so a full cache doesn't permanently hide spare bandwidth.
         // Older libmpv versions without hysteresis still supply buffer and speed samples.
         let refill = if self.adaptive.is_some() && !m.card.live {
-            8.0
+            16.0
         } else {
             0.0
         };
@@ -245,8 +245,10 @@ impl Player {
         if let Some(ua) = v.headers.get("User-Agent") {
             self.mpv().set_property("user-agent", ua.as_str())?;
         }
+        // Keep a reserve through brief network outages. The byte limit still
+        // bounds memory on high-bitrate streams; live playback stays near the edge.
         self.mpv()
-            .set_property("cache-secs", if m.card.live { 2. } else { 15. })?;
+            .set_property("cache-secs", if m.card.live { 2. } else { 30. })?;
         // Googlevideo may pace an open-ended response at little more than the
         // selected track's bitrate. Bounded ranges let mpv actually fill its cache
         // and measure the connection. FFmpeg versions without request_size ignore it.
